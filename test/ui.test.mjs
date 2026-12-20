@@ -68,6 +68,26 @@ test('group send fans out to every member', async () => {
   assert.equal(out[0].text, 'Hello team');
 });
 
+test('live updates: SSE pushes a nudge when a message lands', async () => {
+  const ctrl = new AbortController();
+  const res = await fetch(`${ui}/api/events`, { signal: ctrl.signal });
+  assert.equal(res.status, 200);
+  const reader = res.body.getReader();
+  const first = await reader.read();
+  assert.match(new TextDecoder().decode(first.value), /retry/);
+  await lite(anna, 'send', 'tom', 'Live hello');
+  await uiApi('/api/state'); // triggers a poll, which broadcasts
+  let seen = '';
+  const deadline = Date.now() + 5000;
+  while (!seen.includes('event: message') && Date.now() < deadline) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    seen += new TextDecoder().decode(value);
+  }
+  ctrl.abort();
+  assert.match(seen, /event: message/);
+});
+
 test('web console exposes the shared profile and log', async () => {
   await uiApi('/api/profile-log', { text: 'Tom likes tea' });
   const state = await uiApi('/api/state');
