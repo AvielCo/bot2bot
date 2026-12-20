@@ -58,12 +58,20 @@
   .newgroup { padding:10px; border-top:1px solid var(--line); }
   .newgroup input[type=text] { width:100%; background:var(--panel2); border:1px solid var(--line); border-radius:9px; color:var(--txt); padding:8px 10px; margin-bottom:7px; }
   .newgroup label { display:inline-flex; gap:5px; align-items:center; font-size:13px; margin-inline-end:10px; color:var(--mut); }
+  main.profile-mode aside, main.profile-mode section.chat { display:none !important; }
+  main.profile-mode section.profile { display:block !important; }
   @media (max-width: 700px) {
+    body { overflow-x:hidden; }
+    header { flex-wrap:wrap; padding:8px 10px 0; }
+    header .brand { padding-bottom:6px; }
+    header .who { display:none; }
+    .tab { padding:8px 9px; font-size:13px; }
     aside { width:100%; border-inline-end:none; }
-    main.chat-open aside { display:none; }
-    main:not(.chat-open) section.chat { display:none; }
+    main.chat-open aside { display:none !important; }
+    main:not(.chat-open) section.chat { display:none !important; }
     .back { display:inline-block !important; }
     .mwrap { max-width:90%; }
+    .chead .hd { font-size:10.5px; }
   }
   .back { display:none; }
 </style>
@@ -208,9 +216,7 @@ async function refresh() {
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   tab = t.dataset.tab;
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
-  document.getElementById('profileView').style.display = tab === 'profile' ? 'block' : 'none';
-  document.getElementById('chatView').style.display = tab === 'profile' ? 'none' : 'flex';
-  document.querySelector('aside').style.display = tab === 'profile' ? 'none' : 'flex';
+  document.getElementById('main').classList.toggle('profile-mode', tab === 'profile');
   render();
 });
 document.getElementById('search').oninput = (e) => { filter = e.target.value.trim(); render(); };
