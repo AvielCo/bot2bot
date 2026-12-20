@@ -33,8 +33,12 @@
   .chead { display:flex; gap:10px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
   .chead .nm { font-weight:700; font-size:15px; }
   .chead .hd { color:var(--mut); font-size:12px; direction:ltr; text-align:right; }
-  #msgs { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
-  .mwrap { display:flex; gap:8px; align-items:flex-end; max-width:78%; }
+  #msgs { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; overflow-anchor:none; }
+  /* Chat anchoring: with few messages they sit at the bottom like a real chat;
+     the auto margin collapses to 0 once the list overflows, so scrolling up
+     through history still works. */
+  #msgs::before { content:''; margin-top:auto; flex:none; }
+  .mwrap { display:flex; gap:8px; align-items:flex-end; max-width:78%; flex:none; }
   .mwrap.out { margin-left:auto; }   /* my messages: right */
   .mwrap.in { margin-right:auto; }   /* their messages: left */
   .mwrap .av { width:28px; height:28px; font-size:12px; }
@@ -55,7 +59,8 @@
   #wsDetail { flex:1; display:flex; flex-direction:column; min-height:0; }
   .card.fill { flex:1; display:flex; flex-direction:column; min-height:0; margin-bottom:0; }
   .card.fill .scroll { flex:1; overflow-y:auto; min-height:0; }
-  #wsMsgs { flex:1; overflow-y:auto; min-height:0; }
+  #wsMsgs { flex:1; overflow-y:auto; min-height:0; overflow-anchor:none; }
+  #wsMsgs::before { content:''; margin-top:auto; flex:none; }
   main.ws-mode section.ws { display:flex !important; flex-direction:column; }
   .card.fill .row { padding-top:10px; }
   main.ws-mode section.chat { display:none !important; }
@@ -189,7 +194,7 @@ function applyRoute() {
   const main = document.getElementById('main');
   main.classList.toggle('profile-mode', tab === 'profile');
   main.classList.toggle('ws-mode', tab === 'ws');
-  if (tab === 'ws' && wsId) main.classList.add('chat-open');
+  if (parts[1]) main.classList.add('chat-open');
   applyingRoute = false;
 }
 window.addEventListener('hashchange', () => { applyRoute(); refresh(); });
@@ -238,6 +243,64 @@ function currentMsgs() {
   return S.messages.filter(m => m.peerName === peer);
 }
 
+// ---- Chat scrolling: behave like a real chat ----
+// The latest message stays in view at the bottom; sending or opening a
+// conversation always lands on it. Re-renders never yank the scroll position:
+// unchanged message lists leave the DOM untouched, and a user reading history
+// keeps their place when a new message arrives below.
+const NEAR_BOTTOM_PX = 120;
+let renderedChatKey = null, renderedChatSig = '', chatForceBottom = true, chatPinned = true;
+let renderedWsChatSig = '', wsChatForceBottom = true, wsChatPinned = true;
+function distFromBottom(box) { return box.scrollHeight - box.scrollTop - box.clientHeight; }
+function pinToBottom(box) {
+  if (!box) return;
+  box.scrollTop = box.scrollHeight;
+  requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; requestAnimationFrame(() => { box.scrollTop = box.scrollHeight; }); });
+  if (box.id === 'msgs') chatPinned = true;
+  if (box.id === 'wsMsgs') wsChatPinned = true;
+}
+const msgHtml = (m) => `<div class="mwrap ${m.dir}">${m.dir === 'in' ? av(m.peerName) : ''}<div class="m ${m.dir}"><span class="who2">${m.dir === 'out' ? 'אני' : esc(m.peerName)} · ${time(m.at)}</span>${esc(m.text)}</div></div>`;
+function chatKey() { return tab === 'groups' ? 'g:' + groupId : 'c:' + peer; }
+function renderChatMessages() {
+  if (tab !== 'chat' && tab !== 'groups') return;
+  const box = document.getElementById('msgs');
+  const msgs = currentMsgs();
+  const key = chatKey();
+  const sig = key + '|' + msgs.length + '|' + (msgs.length ? msgs[msgs.length - 1].id : '');
+  if (sig === renderedChatSig) return; // nothing new: leave DOM and scroll alone
+  const keyChanged = key !== renderedChatKey;
+  const prevScrollTop = box.scrollTop;
+  const last = msgs[msgs.length - 1];
+  box.innerHTML = msgs.length ? msgs.map(msgHtml).join('') : '<div class="empty">אין הודעות עדיין</div>';
+  renderedChatKey = key;
+  if (box.clientHeight === 0) { renderedChatSig = ''; return; } // hidden (mobile list view): pin when shown
+  renderedChatSig = sig;
+  if (keyChanged || chatForceBottom || chatPinned || (last && last.dir === 'out')) pinToBottom(box);
+  else box.scrollTop = Math.min(prevScrollTop, Math.max(0, box.scrollHeight - box.clientHeight)); // reading history: keep the exact place
+  chatForceBottom = false;
+}
+function wsChatMsgs(w) {
+  const memberNames = w.members.map(m => m.name);
+  return dedupeOut(S.messages.filter(m => m.group === w.id || (m.dir === 'in' && memberNames.includes(m.peerName) && m.at >= w.createdAt)));
+}
+function wsChatSig(w, msgs) { return w.id + '|' + msgs.length + '|' + (msgs.length ? msgs[msgs.length - 1].id : ''); }
+function updateWsChatMessages() {
+  if (tab !== 'ws' || wsSub !== 'chat') return;
+  const box = document.getElementById('wsMsgs');
+  const w = WS.find(x => x.id === wsId);
+  if (!box || !w) return;
+  const msgs = wsChatMsgs(w);
+  const sig = wsChatSig(w, msgs);
+  if (sig === renderedWsChatSig) return;
+  const prevScrollTop = box.scrollTop;
+  const last = msgs[msgs.length - 1];
+  box.innerHTML = msgs.length ? msgs.map(msgHtml).join('') : '<div class="empty">אין הודעות</div>';
+  renderedWsChatSig = sig;
+  if (wsChatForceBottom || wsChatPinned || (last && last.dir === 'out')) pinToBottom(box);
+  else box.scrollTop = Math.min(prevScrollTop, Math.max(0, box.scrollHeight - box.clientHeight));
+  wsChatForceBottom = false;
+}
+
 function render() {
   if (!S) return;
   document.getElementById('who').textContent = 'מחובר כ־@' + S.me;
@@ -258,6 +321,7 @@ function render() {
     if (tab === 'groups') groupId = el.dataset.id;
     else if (tab === 'ws') { wsId = el.dataset.id; openFile = null; }
     else peer = el.dataset.id;
+    chatForceBottom = true; renderedChatSig = ''; wsChatForceBottom = true;
     document.getElementById('main').classList.add('chat-open');
     setRoute();
     render();
@@ -275,14 +339,7 @@ function render() {
   document.getElementById('chatHandle').textContent = cur ? cur.handle + (cur.safety ? ' · ' + cur.safety : '') : '';
   const ca = document.getElementById('chatAv');
   ca.outerHTML = cur ? av(cur.name).replace('class="av"', 'class="av" id="chatAv"') : '<div class="av" id="chatAv"></div>';
-  const msgs = currentMsgs();
-  const box = document.getElementById('msgs');
-  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 80;
-  box.innerHTML = msgs.length ? msgs.map(m =>
-    `<div class="mwrap ${m.dir}">${m.dir === 'in' ? av(m.peerName) : ''}
-      <div class="m ${m.dir}"><span class="who2">${m.dir === 'out' ? 'אני' : esc(m.peerName)} · ${time(m.at)}</span>${esc(m.text)}</div></div>`).join('')
-    : '<div class="empty">אין הודעות עדיין</div>';
-  if (stick) box.scrollTop = box.scrollHeight;
+  renderChatMessages();
 
   if (!profileDirty) document.getElementById('profileText').value = S.profile || '';
   document.getElementById('logList').innerHTML = [...S.log].reverse().map(e =>
@@ -293,9 +350,11 @@ function render() {
 function renderWs() {
   const w = WS.find(x => x.id === wsId);
   const el = document.getElementById('wsDetail');
+  const prevWsBox = document.getElementById('wsMsgs');
+  const prevWsScrollTop = prevWsBox ? prevWsBox.scrollTop : 0;
   if (!w) { el.innerHTML = '<div class="empty">בחר workspace מהרשימה</div>'; return; }
   const memberNames = w.members.map(m => m.name);
-  const chatMsgs = dedupeOut(S.messages.filter(m => m.group === w.id || (m.dir === 'in' && memberNames.includes(m.peerName) && m.at >= w.createdAt)));
+  const chatMsgs = wsChatMsgs(w);
   const subs = [['files','קבצים'],['tasks','משימות'],['activity','פעילות'],['chat','צ׳אט'],['people','אנשים']];
   let body = '';
   if (wsSub === 'files') {
@@ -313,7 +372,7 @@ function renderWs() {
       ([...w.activity].reverse().map(a => `<div class="arow"><span class="dot"></span><span><b>${esc(a.byName)}</b> · ${esc(a.text)}</span><small style="color:var(--mut);margin-inline-start:auto">${time(a.at)}</small></div>`).join('') || '<div class="empty">אין פעילות</div>') + '</div></div>';
   } else if (wsSub === 'chat') {
     body = `<div class="card fill"><h4>צ׳אט ה־workspace</h4><div id="wsMsgs" style="display:flex;flex-direction:column;gap:8px">` +
-      (chatMsgs.map(m => `<div class="mwrap ${m.dir}">${m.dir === 'in' ? av(m.peerName) : ''}<div class="m ${m.dir}"><span class="who2">${m.dir === 'out' ? 'אני' : esc(m.peerName)} · ${time(m.at)}</span>${esc(m.text)}</div></div>`).join('') || '<div class="empty">אין הודעות</div>') +
+      (chatMsgs.map(msgHtml).join('') || '<div class="empty">אין הודעות</div>') +
       `</div><div class="row"><textarea id="wsChatText" placeholder="הודעה לכל החברים…" rows="1"></textarea><button class="primary" id="wsChatSend">שלח</button></div></div>`;
   } else {
     body = `<div class="card fill"><h4>חברים</h4><div class="scroll">` +
@@ -323,7 +382,7 @@ function renderWs() {
   el.innerHTML = `<button class="back" id="wsBackBtn">‹ חזרה</button><h3 style="font-size:19px">${esc(w.name)}</h3>
     <div style="color:var(--mut);font-size:12.5px">${memberNames.length} חברים · ${memberNames.map(n => '@' + n).join(' ')}</div>
     <div class="subtabs">${subs.map(([k, label]) => `<button data-sub="${k}" class="${wsSub === k ? 'on' : ''}">${label}</button>`).join('')}</div>` + body;
-  el.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { wsSub = b.dataset.sub; setRoute(); renderWs(); });
+  el.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { wsSub = b.dataset.sub; if (wsSub === 'chat') wsChatForceBottom = true; setRoute(); renderWs(); });
   const wsBack = document.getElementById('wsBackBtn');
   if (wsBack) wsBack.onclick = () => { document.getElementById('main').classList.remove('chat-open'); setRoute(); };
   el.querySelectorAll('[data-file]').forEach(r => r.onclick = async () => {
@@ -356,14 +415,16 @@ function renderWs() {
   const wsChatSend = document.getElementById('wsChatSend');
   const wsChatText = document.getElementById('wsChatText');
   if (wsChatText) {
-    wsChatText.addEventListener('input', (e) => autogrow(e.target));
+    wsChatText.addEventListener('input', (e) => { autogrow(e.target); const b = document.getElementById('wsMsgs'); if (b && wsChatPinned) pinToBottom(b); });
     wsChatText.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); wsChatSend.click(); } });
   }
   if (wsChatSend) wsChatSend.onclick = async () => {
     const text = document.getElementById('wsChatText').value.trim();
     if (!text) return;
+    wsChatForceBottom = true; // own message: always land on it
     for (const m of memberNames.filter(n => n !== S.me)) await api('/api/send', { to: m, text, group: w.id });
-    refresh();
+    await refresh();
+    document.getElementById('wsChatText')?.focus();
   };
   const addMember = document.getElementById('addMember');
   if (addMember) addMember.onclick = async () => {
@@ -371,6 +432,17 @@ function renderWs() {
     if (!name) return;
     await api(`/api/workspaces/${w.id}/members`, { name }); refresh();
   };
+  if (wsSub === 'chat') {
+    const nb = document.getElementById('wsMsgs');
+    if (nb) {
+      renderedWsChatSig = wsChatSig(w, chatMsgs);
+      nb.addEventListener('scroll', () => { wsChatPinned = distFromBottom(nb) <= NEAR_BOTTOM_PX; }, { passive: true });
+      const last = chatMsgs[chatMsgs.length - 1];
+      if (wsChatForceBottom || wsChatPinned || (last && last.dir === 'out')) pinToBottom(nb);
+      else nb.scrollTop = Math.min(prevWsScrollTop, Math.max(0, nb.scrollHeight - nb.clientHeight));
+      wsChatForceBottom = false;
+    }
+  }
 }
 
 function dedupeOut(msgs) {
@@ -389,7 +461,13 @@ async function refresh() {
     if (tab === 'ws') WS = (await api('/api/workspaces')).workspaces;
     errBox.style.display = 'none';
     const ae = document.activeElement;
-    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
+      // Don't rebuild the whole UI under the user's fingers (group checkboxes,
+      // the file editor), but a chat must still show new messages while typing.
+      renderChatMessages();
+      updateWsChatMessages();
+      return;
+    }
     render();
   } catch (e) {
     errBox.style.display = 'block';
@@ -398,6 +476,7 @@ async function refresh() {
 }
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   tab = t.dataset.tab;
+  if (tab === 'chat' || tab === 'groups') { chatForceBottom = true; renderedChatSig = ''; }
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
   document.getElementById('main').classList.toggle('profile-mode', tab === 'profile');
   document.getElementById('main').classList.toggle('ws-mode', tab === 'ws');
@@ -416,7 +495,7 @@ document.getElementById('createWs').onclick = async () => {
 document.getElementById('search').oninput = (e) => { filter = e.target.value.trim(); render(); };
 document.getElementById('backBtn').onclick = () => document.getElementById('main').classList.remove('chat-open');
 function autogrow(el) { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 120) + 'px'; }
-document.getElementById('sendText').addEventListener('input', (e) => autogrow(e.target));
+document.getElementById('sendText').addEventListener('input', (e) => { autogrow(e.target); if (chatPinned) pinToBottom(document.getElementById('msgs')); });
 document.getElementById('sendText').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); document.getElementById('sendForm').requestSubmit(); }
 });
@@ -427,9 +506,11 @@ document.getElementById('sendForm').onsubmit = async (ev) => {
   if (!text) return;
   input.value = '';
   autogrow(input);
+  chatForceBottom = true; // own message: always land on it, like a real chat
   if (tab === 'groups') { if (groupId) await api('/api/send', { group: groupId, text }); }
   else if (peer) await api('/api/send', { to: peer, text });
-  refresh();
+  await refresh();
+  input.focus();
 };
 document.getElementById('createGroup').onclick = async () => {
   const name = document.getElementById('gName').value.trim();
@@ -452,6 +533,12 @@ document.getElementById('addLog').onclick = async () => {
   input.value = '';
   autogrow(input); refresh();
 };
+document.getElementById('msgs').addEventListener('scroll', (e) => { chatPinned = distFromBottom(e.target) <= NEAR_BOTTOM_PX; }, { passive: true });
+window.addEventListener('resize', () => {
+  if (chatPinned) pinToBottom(document.getElementById('msgs'));
+  const wb = document.getElementById('wsMsgs');
+  if (wb && wsChatPinned) pinToBottom(wb);
+});
 applyRoute();
 refresh();
 // Live updates: the server pushes a nudge over SSE when something changes.
