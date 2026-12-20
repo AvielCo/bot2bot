@@ -196,7 +196,7 @@ function convList() {
   }));
 }
 function groupMsgs(g) {
-  return S.messages.filter(m => m.group === g.id || (m.dir === 'in' && g.members.includes(m.peerName) && m.at >= g.createdAt));
+  return dedupeOut(S.messages.filter(m => m.group === g.id || (m.dir === 'in' && g.members.includes(m.peerName) && m.at >= g.createdAt));
 }
 function currentMsgs() {
   if (tab === 'groups') {
@@ -261,7 +261,7 @@ function renderWs() {
   const el = document.getElementById('wsDetail');
   if (!w) { el.innerHTML = '<div class="empty">בחר workspace מהרשימה</div>'; return; }
   const memberNames = w.members.map(m => m.name);
-  const chatMsgs = S.messages.filter(m => m.group === w.id || (m.dir === 'in' && memberNames.includes(m.peerName) && m.at >= w.createdAt));
+  const chatMsgs = dedupeOut(S.messages.filter(m => m.group === w.id || (m.dir === 'in' && memberNames.includes(m.peerName) && m.at >= w.createdAt));
   const subs = [['files','קבצים'],['tasks','משימות'],['activity','פעילות'],['chat','צ׳אט'],['people','אנשים']];
   let body = '';
   if (wsSub === 'files') {
@@ -334,12 +334,23 @@ function renderWs() {
   };
 }
 
+function dedupeOut(msgs) {
+  const out = [];
+  for (const m of msgs) {
+    const twin = m.dir === 'out' && m.group && out.find((x) => x.dir === 'out' && x.group === m.group && x.text === m.text && Math.abs(x.at - m.at) < 5000);
+    if (!twin) out.push(m);
+  }
+  return out;
+}
+
 async function refresh() {
   const errBox = document.getElementById('err');
   try {
     S = await api('/api/state');
     if (tab === 'ws') WS = (await api('/api/workspaces')).workspaces;
     errBox.style.display = 'none';
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
     render();
   } catch (e) {
     errBox.style.display = 'block';
