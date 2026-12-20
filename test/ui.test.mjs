@@ -2,14 +2,15 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRelay } from '../relay.mjs';
 import { createUi } from '../ui.mjs';
 
-const LITE = join(dirname(fileURLToPath(import.meta.url)), '..', 'lite.mjs');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const LITE = join(HERE, '..', 'lite.mjs');
 const run = promisify(execFile);
 const tmp = mkdtempSync(join(tmpdir(), 'bot2bot-ui-'));
 const tom = mkdtempSync(join(tmp, 'tom-'));
@@ -86,6 +87,12 @@ test('live updates: SSE pushes a nudge when a message lands', async () => {
   }
   ctrl.abort();
   assert.match(seen, /event: message/);
+});
+
+test('the page script parses (a syntax error kills every tab)', async () => {
+  const html = readFileSync(join(HERE, '..', 'ui.html'), 'utf8');
+  const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
+  assert.doesNotThrow(() => new Function(script));
 });
 
 test('web console exposes the shared profile and log', async () => {
