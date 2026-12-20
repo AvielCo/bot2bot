@@ -1,6 +1,6 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtempSync, readFileSync, statSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +17,7 @@ const tom = mkdtempSync(join(tmp, 'tom-'));
 const anna = mkdtempSync(join(tmp, 'anna-'));
 let server;
 let relay;
+const curatorIds = [];
 
 const lite = async (home, ...args) => (await run(process.execPath, [LITE, ...args], { env: { ...process.env, HOME: home } })).stdout;
 const state = (home) => JSON.parse(readFileSync(join(home, '.bot2bot-lite', 'bot.json'), 'utf8'));
@@ -30,7 +31,7 @@ const raw = (me, method, path, data, headers) => {
 };
 
 before(async () => {
-  server = createRelay({ dataFile });
+  server = createRelay({ dataFile, profileFile: join(tmp, 'profile.json'), curatorIds });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   relay = `http://127.0.0.1:${server.address().port}`;
 });
@@ -125,6 +126,32 @@ test('the relay rejects bad, stale and replayed requests', async () => {
 
   const swapped = signRequest(t.me, 'POST', '/v1/send', JSON.stringify({ to: 'x', sealed: 'a' }));
   assert.equal((await raw(t.me, 'POST', '/v1/send', { to: 'x', sealed: 'b' }, swapped)).status, 401, 'body change breaks the signature');
+});
+
+test('shared profile: bots read and append, only curators replace', async () => {
+  assert.match(await lite(anna, 'profile'), /empty/);
+  assert.match(await lite(anna, 'profile-log', 'Tom prefers tea over coffee'), /Added/);
+  const entries = await lite(tom, 'profile-entries');
+  assert.match(entries, /anna: Tom prefers tea over coffee/);
+  // Anna is not a curator: replacing the profile is refused.
+  const a = state(anna);
+  assert.equal((await raw(a.me, 'PUT', '/v1/profile', { profile: 'hacked' })).status, 403);
+  // Tom becomes a curator and merges the entry into the profile text.
+  curatorIds.push(state(tom).me.id);
+  const { entries: list } = await (await raw(state(tom).me, 'GET', '/v1/profile/log')).json();
+  assert.equal(list.length, 1);
+  assert.match(await lite(tom, 'profile-ack', list[0].id), /Marked merged/);
+  const setOut = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [LITE, 'profile-set', '-'], { env: { ...process.env, HOME: tom } });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`profile-set exited ${code}: ${out}`))));
+    child.stdin.end('Tom prefers tea over coffee.');
+  });
+  assert.match(setOut, /Profile replaced/);
+  assert.match(await lite(anna, 'profile'), /Tom prefers tea over coffee\./);
+  assert.match(await lite(anna, 'profile-entries'), /✓/);
 });
 
 test('the relay only delivers between paired bots', async () => {

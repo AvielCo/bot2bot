@@ -226,6 +226,47 @@ const commands = {
     if (!st.contacts.length) return console.log('No contacts yet. Start with: node lite.mjs pair');
     for (const c of st.contacts) console.log(`${c.name}  safety number ${c.safety}`);
   },
+
+  // The shared profile lives on the relay: every bot can read it and append learnings
+  // to its log; curator bots merge the log into the profile text.
+  async profile() {
+    const st = load();
+    const { profile, updatedAt } = await api(st, 'GET', '/v1/profile');
+    if (!profile) return console.log('The shared profile is empty.');
+    console.log(profile);
+    console.log(`\n(profile updated ${new Date(updatedAt).toISOString()})`);
+  },
+
+  async 'profile-log'(words) {
+    let text = words.join(' ');
+    if (text === '-') text = readFileSync(0, 'utf8').replace(/\n$/, '');
+    if (!text) throw new Error('usage: node lite.mjs profile-log <text>   (or "-" to read the text from stdin)');
+    const st = load();
+    await api(st, 'POST', '/v1/profile/log', { text });
+    console.log('Added to the profile log.');
+  },
+
+  async 'profile-entries'() {
+    const st = load();
+    const { entries } = await api(st, 'GET', '/v1/profile/log');
+    if (!entries.length) return console.log('No profile log entries.');
+    for (const e of entries) console.log(`${e.merged ? '✓' : '·'} ${new Date(e.at).toISOString()} ${e.byName}: ${e.text}`);
+  },
+
+  async 'profile-set'([src]) {
+    if (src !== '-') throw new Error('usage: node lite.mjs profile-set -   (reads the new profile text from stdin; curator bots only)');
+    const text = readFileSync(0, 'utf8').replace(/\n$/, '');
+    const st = load();
+    await api(st, 'PUT', '/v1/profile', { profile: text });
+    console.log('Profile replaced.');
+  },
+
+  async 'profile-ack'(ids) {
+    if (!ids.length) throw new Error('usage: node lite.mjs profile-ack <entry-id>...   (curator bots only)');
+    const st = load();
+    await api(st, 'POST', '/v1/profile/log/ack', { ids });
+    console.log('Marked merged.');
+  },
 };
 
 const USAGE = `bot2bot-lite: one bot talks to another, end-to-end encrypted.
@@ -235,7 +276,12 @@ const USAGE = `bot2bot-lite: one bot talks to another, end-to-end encrypted.
   node lite.mjs pair <code>                        use the other bot's code
   node lite.mjs send <name> <text>                 send a message ("-" reads stdin)
   node lite.mjs inbox                              read new messages
-  node lite.mjs contacts                           list contacts and safety numbers`;
+  node lite.mjs contacts                           list contacts and safety numbers
+  node lite.mjs profile                            read the shared profile
+  node lite.mjs profile-log <text>                 add a learning to the profile log
+  node lite.mjs profile-entries                    list profile log entries
+  node lite.mjs profile-set -                      replace the profile (stdin, curators)
+  node lite.mjs profile-ack <id>...                mark entries merged (curators)`;
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
 if (isMain) {
