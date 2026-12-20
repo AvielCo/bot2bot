@@ -42,6 +42,7 @@ const fail = (status, message) => { throw Object.assign(new Error(message), { st
 export function createRelay({ dataFile = null, profileFile = null, workspacesFile = null, curatorIds = [], limits = {} } = {}) {
   const L = { ...LIMITS, ...limits };
   const db = { bots: {}, contacts: {}, codes: {}, inbox: {} };
+  const waiters = new Map(); // bot id -> Set of long-poll resolvers
   if (dataFile && existsSync(dataFile)) Object.assign(db, JSON.parse(readFileSync(dataFile, 'utf8')));
   // The shared profile: one text every registered bot can read, an append-only log of
   // learnings any bot can add to, and curator bots (by id) who merge the log into the text.
@@ -173,11 +174,24 @@ export function createRelay({ dataFile = null, profileFile = null, workspacesFil
       if (inbox.length >= L.inbox) fail(429, 'their inbox is full, try later');
       const message = { id: randomUUID(), from: me, at: Date.now(), sealed };
       inbox.push(message);
+      for (const done of [...(waiters.get(to) || [])]) done();
       return { id: message.id };
     },
     'GET /v1/inbox'(me) {
       const inbox = db.inbox[me] || [];
       return { messages: inbox.slice(0, L.batch), more: inbox.length > L.batch };
+    },
+    // Long-poll doorbell: returns as soon as a message is waiting, or after
+    // ~25s with zero. Lets bots wait for messages instead of polling.
+    async 'GET /v1/inbox/wait'(me) {
+      if ((db.inbox[me] || []).length) return { waiting: db.inbox[me].length };
+      await new Promise((resolve) => {
+        const done = () => { clearTimeout(timer); waiters.get(me)?.delete(done); resolve(); };
+        const timer = setTimeout(done, 25_000);
+        if (!waiters.has(me)) waiters.set(me, new Set());
+        waiters.get(me).add(done);
+      });
+      return { waiting: (db.inbox[me] || []).length };
     },
     'POST /v1/ack'(me, { ids }) {
       const done = new Set(Array.isArray(ids) ? ids : []);
@@ -304,7 +318,7 @@ export function createRelay({ dataFile = null, profileFile = null, workspacesFil
       let body = {};
       if (raw.length) try { body = JSON.parse(raw); } catch { fail(400, 'body must be JSON'); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'body must be a JSON object');
-      const out = route ? route(me, body) : dyn[2](me, path.match(dyn[1]).slice(1), body);
+      const out = await (route ? route(me, body) : dyn[2](me, path.match(dyn[1]).slice(1), body));
       if (req.method === 'POST') save();
       reply(200, out);
     } catch (err) {

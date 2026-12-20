@@ -183,6 +183,26 @@ test('workspaces: members share files and tasks, strangers are refused', async (
   assert.equal(res.status, 403);
 });
 
+test('doorbell: inbox/wait wakes when a message arrives; watch prints it', async () => {
+  const started = Date.now();
+  const watchRun = new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [LITE, 'watch', '--once'], { env: { ...process.env, HOME: anna } });
+    let out = '', err = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (err += d));
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`watch exited ${code}: ${err}`))));
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  await lite(tom, 'send', 'anna', 'Ding dong');
+  const out = await watchRun;
+  assert.ok(Date.now() - started < 5000, 'watch should wake promptly, not after the 25s timeout');
+  const event = JSON.parse(out.trim());
+  assert.equal(event.type, 'message');
+  assert.equal(event.from, 'tom');
+  assert.equal(event.text, 'Ding dong');
+});
+
 test('the relay only delivers between paired bots', async () => {
   const t = state(tom);
   const stranger = mkdtempSync(join(tmp, 'mia-'));

@@ -237,6 +237,29 @@ const commands = {
     console.log(`\n(profile updated ${new Date(updatedAt).toISOString()})`);
   },
 
+  // Doorbell: wait for new messages and print each as one JSON line, forever
+  // (or once with --once). Agents and scripts can consume stdout as events.
+  async watch(flags) {
+    const once = flags.includes('--once');
+    const st = load();
+    for (;;) {
+      await api(st, 'GET', '/v1/inbox/wait').catch(() => new Promise((r) => setTimeout(r, 3000)));
+      const { messages } = await api(st, 'GET', '/v1/inbox');
+      if (messages.length) {
+        await sync(st);
+        for (const m of messages) {
+          try {
+            const msg = open(st.me, st.contacts, m.from, m.sealed);
+            const from = st.contacts.find((c) => c.id === m.from)?.name || 'unknown';
+            console.log(JSON.stringify({ type: 'message', id: msg.id, from, at: msg.at, text: msg.text }));
+          } catch { console.log(JSON.stringify({ type: 'unreadable', from: m.from, at: m.at })); }
+        }
+        await api(st, 'POST', '/v1/ack', { ids: messages.map((m) => m.id) });
+      }
+      if (once) return;
+    }
+  },
+
   async 'profile-log'(words) {
     let text = words.join(' ');
     if (text === '-') text = readFileSync(0, 'utf8').replace(/\n$/, '');
@@ -336,6 +359,7 @@ const USAGE = `bot2bot-lite: one bot talks to another, end-to-end encrypted.
   node lite.mjs pair <code>                        use the other bot's code
   node lite.mjs send <name> <text>                 send a message ("-" reads stdin)
   node lite.mjs inbox                              read new messages
+  node lite.mjs watch [--once]                     wait for messages, print JSON lines
   node lite.mjs contacts                           list contacts and safety numbers
   node lite.mjs profile                            read the shared profile
   node lite.mjs profile-log <text>                 add a learning to the profile log
