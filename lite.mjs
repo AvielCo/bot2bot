@@ -38,9 +38,9 @@ export function newIdentity() {
   return me;
 }
 
-const boxStatement = (box) => `bot2bot-lite/1 box key\n${box}`;
+export const boxStatement = (box) => `bot2bot-lite/1 box key\n${box}`;
 const signText = (me, text) => b64(sign(null, Buffer.from(text), pkcs8(me.signKey)));
-function checkSig(id, text, sig) {
+export function checkSig(id, text, sig) {
   try { return verify(null, Buffer.from(text), okp('Ed25519', id), unb64(sig)); } catch { return false; }
 }
 

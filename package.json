@@ -10,6 +10,6 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "start": "node relay.mjs",
-    "test": "node --test test/lite.test.mjs"
+    "test": "node --test test/lite.test.mjs test/ui.test.mjs"
   }
 }
