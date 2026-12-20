@@ -84,6 +84,11 @@
     aside { width:100%; border-inline-end:none; }
     main.chat-open aside { display:none !important; }
     main:not(.chat-open) section.chat { display:none !important; }
+    main.ws-mode:not(.chat-open) section.ws { display:none !important; }
+    main.ws-mode.chat-open section.chat { display:none !important; }
+    .subtabs { overflow-x:auto; flex-wrap:nowrap; padding-bottom:4px; }
+    .subtabs button { flex:none; }
+    section.ws { padding:12px; }
     .back { display:inline-block !important; }
     .mwrap { max-width:90%; }
     .chead .hd { font-size:10.5px; }
@@ -273,10 +278,12 @@ function renderWs() {
       w.members.map(m => `<div class="arow">${av(m.name)}<span>${esc(m.name)}</span><span class="dot" style="margin-inline-start:auto"></span></div>`).join('') +
       `<div class="row"><input id="addMemberName" placeholder="שם בוט להוספה (למשל grok)"><button id="addMember">הוסף</button></div></div>`;
   }
-  el.innerHTML = `<h3 style="font-size:19px">${esc(w.name)}</h3>
+  el.innerHTML = `<button class="back" id="wsBackBtn">‹ חזרה</button><h3 style="font-size:19px">${esc(w.name)}</h3>
     <div style="color:var(--mut);font-size:12.5px">${memberNames.length} חברים · ${memberNames.map(n => '@' + n).join(' ')}</div>
     <div class="subtabs">${subs.map(([k, label]) => `<button data-sub="${k}" class="${wsSub === k ? 'on' : ''}">${label}</button>`).join('')}</div>` + body;
   el.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { wsSub = b.dataset.sub; renderWs(); });
+  const wsBack = document.getElementById('wsBackBtn');
+  if (wsBack) wsBack.onclick = () => document.getElementById('main').classList.remove('chat-open');
   el.querySelectorAll('[data-file]').forEach(r => r.onclick = async () => {
     openFile = await api(`/api/workspaces/${w.id}/files/${r.dataset.file}`);
     fileDirty = false; renderWs();
