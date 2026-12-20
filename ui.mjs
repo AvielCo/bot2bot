@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+// bot2bot-lite web console. A small local server that acts as one bot identity:
+// it polls the relay inbox, decrypts messages, keeps a local history, and serves
+// a chat + shared-profile page. Web today, the same API can back a phone app later.
+//
+// Env:
+//   BOT_HOME      folder holding .bot2bot-lite/bot.json (default: home dir)
+//   UI_PORT       port to listen on (default 8791)
+//   UI_BIND       bind address (default 127.0.0.1; use your tailnet IP for phone access)
+//   UI_TOKEN      optional token; when set, /api/* needs ?token= or x-ui-token
+//   HISTORY_FILE  where decrypted history lives (default: BOT_HOME/ui-history.json)
+//
+// History holds plaintext of this bot's messages, on this machine only. Keep the
+// server on a private network (localhost / tailnet), never the public internet.
+
+import { createServer } from 'node:http';
+import { readFileSync, writeFileSync, renameSync, existsSync, realpathSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { seal, open, signRequest, safetyNumber, checkSig, boxStatement } from './lite.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+
+export function createUi({ botHome, historyFile, token = '', pollMs = 5000 } = {}) {
+  const botFile = join(botHome, '.bot2bot-lite', 'bot.json');
+  const loadBot = () => JSON.parse(readFileSync(botFile, 'utf8'));
+  let bot = loadBot();
+
+  const history = { messages: [] };
+  if (existsSync(historyFile)) Object.assign(history, JSON.parse(readFileSync(historyFile, 'utf8')));
+  const saveHistory = () => {
+    writeFileSync(historyFile + '.tmp', JSON.stringify(history, null, 2));
+    renameSync(historyFile + '.tmp', historyFile);
+  };
+
+  async function api(method, path, data) {
+    const body = data === undefined ? '' : JSON.stringify(data);
+    const headers = { 'content-type': 'application/json', ...signRequest(bot.me, method, path, body) };
+    const res = await fetch(bot.relay + path, { method, headers, body: body || undefined });
+    const out = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(out.error || `relay answered ${res.status}`);
+    return out;
+  }
+
+  // Pin new contacts from the relay, same rule as the CLI: keys verified once, then pinned.
+  async function syncContacts() {
+    const { contacts } = await api('GET', '/v1/contacts');
+    let changed = false;
+    for (const c of contacts) {
+      if (bot.contacts.some((k) => k.id === c.id)) continue;
+      if (!checkSig(c.id, boxStatement(c.box), c.boxSig)) continue;
+      let name = c.name;
+      for (let n = 2; bot.contacts.some((k) => k.name === name); n++) name = `${c.name}-${n}`;
+      bot.contacts.push({ id: c.id, box: c.box, name, safety: safetyNumber(bot.me.id, c.id) });
+      changed = true;
+    }
+    if (changed) {
+      writeFileSync(botFile + '.tmp', JSON.stringify(bot, null, 2));
+      renameSync(botFile + '.tmp', botFile);
+    }
+  }
+
+  // Fetch the inbox, decrypt into history, ack. Returns how many new messages arrived.
+  async function poll() {
+    bot = loadBot();
+    await syncContacts();
+    const { messages } = await api('GET', '/v1/inbox');
+    let added = 0;
+    for (const m of messages) {
+      try {
+        const msg = open(bot.me, bot.contacts, m.from, m.sealed);
+        if (history.messages.some((h) => h.id === msg.id)) continue;
+        const peer = bot.contacts.find((c) => c.id === m.from);
+        history.messages.push({ id: msg.id, dir: 'in', peer: m.from, peerName: peer?.name || 'unknown', at: msg.at, text: msg.text });
+        added++;
+      } catch { /* damaged or not from a contact: dropped, still acked below */ }
+    }
+    if (added) saveHistory();
+    if (messages.length) await api('POST', '/v1/ack', { ids: messages.map((m) => m.id) });
+    return added;
+  }
+
+  async function send(toName, text) {
+    bot = loadBot();
+    await syncContacts();
+    const c = bot.contacts.find((k) => k.name === toName);
+    if (!c) throw new Error(`no contact called "${toName}"`);
+    const { id } = await api('POST', '/v1/send', { to: c.id, sealed: seal(bot.me, c, text) });
+    history.messages.push({ id, dir: 'out', peer: c.id, peerName: c.name, at: Date.now(), text });
+    saveHistory();
+    return id;
+  }
+
+  async function state() {
+    const [profile, log] = await Promise.all([api('GET', '/v1/profile'), api('GET', '/v1/profile/log')]);
+    return {
+      me: bot.name,
+      contacts: bot.contacts.map(({ name, safety }) => ({ name, safety })),
+      messages: history.messages.slice(-500),
+      profile: profile.profile,
+      profileUpdatedAt: profile.updatedAt,
+      log: log.entries,
+    };
+  }
+
+  const timer = pollMs > 0 ? setInterval(() => poll().catch(() => {}), pollMs) : null;
+  if (timer) timer.unref();
+
+  const server = createServer(async (req, res) => {
+    const reply = (status, body, type = 'application/json') => {
+      res.writeHead(status, { 'content-type': type });
+      res.end(type === 'application/json' ? JSON.stringify(body) : body);
+    };
+    try {
+      const url = new URL(req.url, 'http://ui');
+      if (req.method === 'GET' && url.pathname === '/') {
+        return reply(200, readFileSync(join(HERE, 'ui.html'), 'utf8'), 'text/html; charset=utf-8');
+      }
+      if (!url.pathname.startsWith('/api/')) return reply(404, { error: 'not found' });
+      if (token && url.searchParams.get('token') !== token && req.headers['x-ui-token'] !== token) {
+        return reply(401, { error: 'bad token' });
+      }
+      let body = {};
+      if (req.method === 'POST') {
+        const chunks = [];
+        for await (const chunk of req) chunks.push(chunk);
+        const raw = Buffer.concat(chunks).toString('utf8');
+        if (raw) body = JSON.parse(raw);
+      }
+      if (req.method === 'GET' && url.pathname === '/api/state') {
+        await poll().catch(() => {});
+        return reply(200, await state());
+      }
+      if (req.method === 'POST' && url.pathname === '/api/send') {
+        if (!body.to || !body.text) return reply(400, { error: 'to and text are required' });
+        return reply(200, { id: await send(body.to, body.text) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/profile-log') {
+        return reply(200, await api('POST', '/v1/profile/log', { text: body.text }));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/profile-set') {
+        return reply(200, await api('PUT', '/v1/profile', { profile: body.text }));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/profile-ack') {
+        return reply(200, await api('POST', '/v1/profile/log/ack', { ids: body.ids || [] }));
+      }
+      return reply(404, { error: 'not found' });
+    } catch (err) {
+      return reply(500, { error: err.message });
+    }
+  });
+  server.on('close', () => timer && clearInterval(timer));
+  return { server, poll, send, state };
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+if (isMain) {
+  const botHome = process.env.BOT_HOME || homedir();
+  const { server } = createUi({
+    botHome,
+    historyFile: process.env.HISTORY_FILE || join(botHome, 'ui-history.json'),
+    token: process.env.UI_TOKEN || '',
+  });
+  const port = Number(process.env.UI_PORT || 8791);
+  const bind = process.env.UI_BIND || '127.0.0.1';
+  server.listen(port, bind, () => console.log(`bot2bot-lite console on http://${bind}:${port}`));
+}

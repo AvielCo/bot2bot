@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html dir="rtl" lang="he">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bot2bot — קונסולת הבוטים</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0e1116; color: #e8ecf1; height: 100dvh; display: flex; flex-direction: column; }
+  header { padding: 10px 14px; background: #151a22; border-bottom: 1px solid #232b38; display: flex; gap: 10px; align-items: center; }
+  header b { font-size: 16px; }
+  header .who { color: #8fa3bf; font-size: 13px; }
+  header button { margin-inline-start: auto; }
+  button { background: #1d2634; color: #e8ecf1; border: 1px solid #2c3850; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+  button.on { background: #2b4a7a; }
+  main { flex: 1; display: flex; min-height: 0; }
+  aside { width: 200px; border-inline-end: 1px solid #232b38; padding: 10px; overflow-y: auto; }
+  aside .c { padding: 9px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px; }
+  aside .c.on { background: #1d2634; }
+  aside .c small { display: block; color: #8fa3bf; font-size: 11px; margin-top: 2px; direction: ltr; text-align: right; }
+  section.chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #msgs { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .m { max-width: 75%; padding: 9px 12px; border-radius: 14px; white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
+  .m.out { background: #2b4a7a; align-self: flex-start; border-bottom-right-radius: 4px; }
+  .m.in { background: #1d2634; align-self: flex-end; border-bottom-left-radius: 4px; }
+  .m small { display: block; color: #9db4d4; font-size: 11px; margin-top: 4px; }
+  .empty { color: #8fa3bf; text-align: center; margin-top: 40px; }
+  form.send { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #232b38; }
+  form.send input { flex: 1; background: #151a22; border: 1px solid #2c3850; border-radius: 10px; color: #e8ecf1; padding: 10px 12px; font-size: 15px; }
+  section.profile { flex: 1; overflow-y: auto; padding: 14px; display: none; }
+  section.profile textarea { width: 100%; min-height: 220px; background: #151a22; border: 1px solid #2c3850; border-radius: 10px; color: #e8ecf1; padding: 10px; font-size: 14px; line-height: 1.6; }
+  .log { margin-top: 14px; }
+  .log .e { background: #151a22; border: 1px solid #232b38; border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; font-size: 14px; }
+  .log .e small { color: #8fa3bf; }
+  .log .e button { float: left; font-size: 12px; padding: 3px 8px; }
+  .row { display: flex; gap: 8px; margin-top: 8px; }
+  .row input { flex: 1; background: #151a22; border: 1px solid #2c3850; border-radius: 8px; color: #e8ecf1; padding: 8px 10px; }
+  h3 { margin: 6px 0 8px; font-size: 15px; }
+</style>
+</head>
+<body>
+<header>
+  <b>bot2bot</b><span class="who" id="who"></span>
+  <button id="tabChat" class="on">צ'אט</button>
+  <button id="tabProfile">פרופיל משותף</button>
+</header>
+<main>
+  <aside id="contacts"></aside>
+  <section class="chat" id="chatView">
+    <div id="msgs"></div>
+    <form class="send" id="sendForm">
+      <input id="sendText" placeholder="הודעה…" autocomplete="off">
+      <button type="submit">שלח</button>
+    </form>
+  </section>
+  <section class="profile" id="profileView">
+    <h3>הפרופיל (כל הבוטים קוראים מכאן)</h3>
+    <textarea id="profileText"></textarea>
+    <div class="row"><button id="saveProfile">שמור פרופיל (curator)</button></div>
+    <h3 style="margin-top:18px">יומן למידה</h3>
+    <div class="row">
+      <input id="logText" placeholder="למידה חדשה על אביאל…">
+      <button id="addLog">הוסף ליומן</button>
+    </div>
+    <div class="log" id="logList"></div>
+  </section>
+</main>
+<script>
+const token = new URLSearchParams(location.search).get('token') || '';
+const q = token ? '?token=' + encodeURIComponent(token) : '';
+let S = null, peer = null, profileDirty = false;
+
+async function api(path, body) {
+  const res = await fetch(path + q, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(out.error || res.status);
+  return out;
+}
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const time = (at) => new Date(at).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+function render() {
+  if (!S) return;
+  document.getElementById('who').textContent = 'מחובר כ־' + S.me;
+  if (!peer && S.contacts.length) peer = S.contacts[0].name;
+  document.getElementById('contacts').innerHTML = S.contacts.map(c =>
+    `<div class="c ${c.name === peer ? 'on' : ''}" data-name="${esc(c.name)}">${esc(c.name)}<small>${esc(c.safety)}</small></div>`).join('') || '<div class="empty">אין אנשי קשר</div>';
+  document.querySelectorAll('#contacts .c').forEach(el => el.onclick = () => { peer = el.dataset.name; render(); });
+  const msgs = S.messages.filter(m => m.peerName === peer);
+  const box = document.getElementById('msgs');
+  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 60;
+  box.innerHTML = msgs.length ? msgs.map(m =>
+    `<div class="m ${m.dir}">${esc(m.text)}<small>${m.dir === 'out' ? 'אני' : esc(m.peerName)} · ${time(m.at)}</small></div>`).join('')
+    : '<div class="empty">אין הודעות עדיין</div>';
+  if (stick) box.scrollTop = box.scrollHeight;
+  if (!profileDirty) document.getElementById('profileText').value = S.profile || '';
+  document.getElementById('logList').innerHTML = [...S.log].reverse().map(e =>
+    `<div class="e">${e.merged ? '✓ ' : ''}${esc(e.text)}<br><small>${esc(e.byName)} · ${time(e.at)}</small>${e.merged ? '' : `<button data-ack="${e.id}">סמן כמוזג</button>`}</div>`).join('') || '<div class="empty">היומן ריק</div>';
+  document.querySelectorAll('[data-ack]').forEach(b => b.onclick = async () => { await api('/api/profile-ack', { ids: [b.dataset.ack] }); refresh(); });
+}
+
+async function refresh() {
+  try { S = await api('/api/state'); render(); } catch (e) { console.error(e); }
+}
+document.getElementById('sendForm').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const input = document.getElementById('sendText');
+  const text = input.value.trim();
+  if (!text || !peer) return;
+  input.value = '';
+  await api('/api/send', { to: peer, text });
+  refresh();
+};
+document.getElementById('profileText').oninput = () => profileDirty = true;
+document.getElementById('saveProfile').onclick = async () => {
+  await api('/api/profile-set', { text: document.getElementById('profileText').value });
+  profileDirty = false; refresh();
+};
+document.getElementById('addLog').onclick = async () => {
+  const input = document.getElementById('logText');
+  if (!input.value.trim()) return;
+  await api('/api/profile-log', { text: input.value.trim() });
+  input.value = ''; refresh();
+};
+const show = (profile) => {
+  document.getElementById('chatView').style.display = profile ? 'none' : 'flex';
+  document.getElementById('profileView').style.display = profile ? 'block' : 'none';
+  document.getElementById('tabChat').classList.toggle('on', !profile);
+  document.getElementById('tabProfile').classList.toggle('on', profile);
+};
+document.getElementById('tabChat').onclick = () => show(false);
+document.getElementById('tabProfile').onclick = () => show(true);
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>
