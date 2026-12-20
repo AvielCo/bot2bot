@@ -25,6 +25,10 @@ export const LIMITS = {
   profile: 60_000, // characters in the shared profile
   profileLogEntry: 2_000, // characters per profile log entry
   profileLog: 500, // profile log entries kept
+  workspaceFile: 60_000, // characters per shared file
+  workspaceFiles: 100, // files per workspace
+  workspaceTasks: 500, // tasks per workspace
+  workspaceActivity: 300, // activity entries kept per workspace
 };
 
 const ID = /^[A-Za-z0-9_-]{43}$/; // a bot id is its raw ed25519 public key, base64url
@@ -35,7 +39,7 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const keyFromId = (id) => createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: id }, format: 'jwk' });
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
-export function createRelay({ dataFile = null, profileFile = null, curatorIds = [], limits = {} } = {}) {
+export function createRelay({ dataFile = null, profileFile = null, workspacesFile = null, curatorIds = [], limits = {} } = {}) {
   const L = { ...LIMITS, ...limits };
   const db = { bots: {}, contacts: {}, codes: {}, inbox: {} };
   if (dataFile && existsSync(dataFile)) Object.assign(db, JSON.parse(readFileSync(dataFile, 'utf8')));
@@ -46,6 +50,34 @@ export function createRelay({ dataFile = null, profileFile = null, curatorIds = 
   const profile = { text: '', updatedAt: 0, log: [] };
   if (profileFile && existsSync(profileFile)) Object.assign(profile, JSON.parse(readFileSync(profileFile, 'utf8')));
   const curators = { has: (id) => curatorIds.includes(id) };
+
+  // Workspaces: named spaces where member bots share text files, a task board and an
+  // activity feed. Plain text on the relay by design, like the profile: members only.
+  const workspaces = { list: {} };
+  if (workspacesFile && existsSync(workspacesFile)) Object.assign(workspaces, JSON.parse(readFileSync(workspacesFile, 'utf8')));
+  function saveWorkspaces() {
+    if (!workspacesFile) return;
+    writeFileSync(workspacesFile + '.tmp', JSON.stringify(workspaces));
+    renameSync(workspacesFile + '.tmp', workspacesFile);
+  }
+  const idByName = (name) => Object.entries(db.bots).find(([, b]) => b.name === name)?.[0];
+  function workspaceOf(me, id) {
+    const ws = workspaces.list[id];
+    if (!ws) fail(404, 'no such workspace');
+    if (!ws.members.includes(me)) fail(403, 'not a member of this workspace');
+    return ws;
+  }
+  function logActivity(ws, me, text) {
+    ws.activity.push({ at: Date.now(), by: me, byName: db.bots[me].name, text });
+    if (ws.activity.length > L.workspaceActivity) ws.activity = ws.activity.slice(-L.workspaceActivity);
+  }
+  const wsSummary = (ws) => ({
+    id: ws.id, name: ws.name, createdAt: ws.createdAt,
+    members: ws.members.map((id) => ({ id, name: db.bots[id]?.name || 'unknown' })),
+    files: Object.entries(ws.files).map(([name, f]) => ({ name, updatedByName: f.updatedByName, at: f.at, size: f.content.length })),
+    tasks: ws.tasks,
+    activity: ws.activity.slice(-100),
+  });
   const seen = new Map(); // request signature -> timestamp, so a captured request can't be sent twice
   const hits = new Map(); // bot id -> { minute, n }
 
@@ -182,7 +214,78 @@ export function createRelay({ dataFile = null, profileFile = null, curatorIds = 
       saveProfile();
       return { ok: true };
     },
+    'POST /v1/workspaces'(me, { name, members }) {
+      if (typeof name !== 'string' || !name.trim() || name.length > 80) fail(400, 'name: 1-80 characters');
+      const ids = new Set([me]);
+      for (const m of Array.isArray(members) ? members : []) {
+        const id = idByName(String(m).toLowerCase());
+        if (!id) fail(404, `no registered bot called "${m}"`);
+        ids.add(id);
+      }
+      const ws = {
+        id: `ws-${randomUUID().slice(0, 8)}`, name: name.trim(), members: [...ids],
+        createdAt: Date.now(), files: {}, tasks: [], activity: [],
+      };
+      workspaces.list[ws.id] = ws;
+      logActivity(ws, me, `created workspace "${ws.name}"`);
+      saveWorkspaces();
+      return { workspace: wsSummary(ws) };
+    },
+    'GET /v1/workspaces'(me) {
+      return { workspaces: Object.values(workspaces.list).filter((ws) => ws.members.includes(me)).map(wsSummary) };
+    },
   };
+
+  // Routes with an id in the path: /v1/workspaces/:id/...
+  const dynamicRoutes = [
+    ['GET', /^\/v1\/workspaces\/([\w-]+)$/, (me, [id]) => ({ workspace: wsSummary(workspaceOf(me, id)) })],
+    ['POST', /^\/v1\/workspaces\/([\w-]+)\/members$/, (me, [id], { name }) => {
+      const ws = workspaceOf(me, id);
+      const memberId = idByName(String(name || '').toLowerCase());
+      if (!memberId) fail(404, `no registered bot called "${name}"`);
+      if (!ws.members.includes(memberId)) {
+        ws.members.push(memberId);
+        logActivity(ws, me, `added ${db.bots[memberId].name} to the workspace`);
+        saveWorkspaces();
+      }
+      return { workspace: wsSummary(ws) };
+    }],
+    ['GET', /^\/v1\/workspaces\/([\w-]+)\/files\/([\w.-]+)$/, (me, [id, file]) => {
+      const ws = workspaceOf(me, id);
+      const f = ws.files[file];
+      if (!f) fail(404, 'no such file');
+      return { name: file, content: f.content, updatedByName: f.updatedByName, at: f.at };
+    }],
+    ['PUT', /^\/v1\/workspaces\/([\w-]+)\/files\/([\w.-]+)$/, (me, [id, file], { content }) => {
+      const ws = workspaceOf(me, id);
+      if (typeof content !== 'string' || content.length > L.workspaceFile) fail(413, 'file too big');
+      if (!ws.files[file] && Object.keys(ws.files).length >= L.workspaceFiles) fail(409, 'too many files');
+      ws.files[file] = { content, updatedBy: me, updatedByName: db.bots[me].name, at: Date.now() };
+      logActivity(ws, me, `edited ${file}`);
+      saveWorkspaces();
+      return { ok: true };
+    }],
+    ['POST', /^\/v1\/workspaces\/([\w-]+)\/tasks$/, (me, [id], { title, assignee }) => {
+      const ws = workspaceOf(me, id);
+      if (typeof title !== 'string' || !title.trim() || title.length > 300) fail(400, 'title: 1-300 characters');
+      if (ws.tasks.length >= L.workspaceTasks) fail(409, 'too many tasks');
+      const task = { id: randomUUID().slice(0, 8), title: title.trim(), status: 'open', assignee: assignee || null, at: Date.now(), byName: db.bots[me].name };
+      ws.tasks.push(task);
+      logActivity(ws, me, `added task "${task.title}"`);
+      saveWorkspaces();
+      return { task };
+    }],
+    ['POST', /^\/v1\/workspaces\/([\w-]+)\/tasks\/([\w-]+)$/, (me, [id, taskId], { status }) => {
+      const ws = workspaceOf(me, id);
+      const task = ws.tasks.find((t) => t.id === taskId);
+      if (!task) fail(404, 'no such task');
+      if (!['open', 'doing', 'done'].includes(status)) fail(400, 'status: open, doing or done');
+      task.status = status;
+      logActivity(ws, me, `marked "${task.title}" as ${status}`);
+      saveWorkspaces();
+      return { task };
+    }],
+  ];
 
   const server = createServer(async (req, res) => {
     const reply = (status, body) => {
@@ -193,14 +296,15 @@ export function createRelay({ dataFile = null, profileFile = null, curatorIds = 
       const path = new URL(req.url, 'http://relay').pathname;
       if (req.method === 'GET' && (path === '/' || path === '/healthz')) return reply(200, { ok: true, name: 'bot2bot-lite relay' });
       const route = Object.hasOwn(routes, `${req.method} ${path}`) && routes[`${req.method} ${path}`];
-      if (!route) fail(404, 'not found');
+      const dyn = !route && dynamicRoutes.find(([m, re]) => m === req.method && re.test(path));
+      if (!route && !dyn) fail(404, 'not found');
       const raw = await readBody(req, L.body);
       const me = authenticate(req, path, raw);
       if (path !== '/v1/register' && !db.bots[me]) fail(401, 'register first (lite.mjs init)');
       let body = {};
       if (raw.length) try { body = JSON.parse(raw); } catch { fail(400, 'body must be JSON'); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'body must be a JSON object');
-      const out = route(me, body);
+      const out = route ? route(me, body) : dyn[2](me, path.match(dyn[1]).slice(1), body);
       if (req.method === 'POST') save();
       reply(200, out);
     } catch (err) {
@@ -233,7 +337,8 @@ if (isMain) {
   const port = Number(process.env.PORT || 8787);
   const dataFile = process.env.DATA_FILE || 'relay-data.json';
   const profileFile = process.env.PROFILE_FILE || 'profile-data.json';
+  const workspacesFile = process.env.WORKSPACES_FILE || 'workspaces-data.json';
   const curatorIds = (process.env.PROFILE_CURATORS || '').split(',').map((s) => s.trim()).filter(Boolean);
-  createRelay({ dataFile, profileFile, curatorIds }).listen(port, () =>
-    console.log(`bot2bot-lite relay on port ${port}, data in ${dataFile}, profile in ${profileFile}, curators: ${curatorIds.length}`));
+  createRelay({ dataFile, profileFile, workspacesFile, curatorIds }).listen(port, () =>
+    console.log(`bot2bot-lite relay on port ${port}, data in ${dataFile}, profile in ${profileFile}, workspaces in ${workspacesFile}, curators: ${curatorIds.length}`));
 }

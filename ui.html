@@ -48,6 +48,21 @@
   button { background:var(--panel2); color:var(--txt); border:1px solid var(--line); border-radius:9px; padding:8px 13px; cursor:pointer; }
   button.primary { background:var(--acc); color:#241109; border-color:transparent; font-weight:600; }
   section.profile { flex:1; overflow-y:auto; padding:16px; display:none; }
+  section.ws { flex:1; overflow-y:auto; padding:16px; display:none; }
+  main.ws-mode section.ws { display:block !important; }
+  main.ws-mode section.chat { display:none !important; }
+  .subtabs { display:flex; gap:6px; margin:10px 0; flex-wrap:wrap; }
+  .subtabs button.on { background:var(--acc2); }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px; margin-bottom:12px; }
+  .card h4 { margin:0 0 8px; font-size:14px; }
+  .frow { display:flex; justify-content:space-between; gap:8px; padding:7px 4px; border-bottom:1px solid var(--line); font-size:14px; cursor:pointer; }
+  .frow small { color:var(--mut); }
+  .trow { display:flex; gap:8px; align-items:center; padding:7px 4px; border-bottom:1px solid var(--line); font-size:14px; }
+  .trow .st { font-size:11px; padding:2px 8px; border-radius:20px; background:var(--panel2); border:1px solid var(--line); cursor:pointer; }
+  .trow.done .tt { text-decoration:line-through; color:var(--mut); }
+  .arow { display:flex; gap:8px; align-items:center; padding:6px 4px; font-size:13.5px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#3ecf6e; flex:none; }
+  textarea.file { width:100%; min-height:200px; background:var(--panel2); border:1px solid var(--line); border-radius:10px; color:var(--txt); padding:10px; font-size:13.5px; line-height:1.6; direction:ltr; text-align:left; font-family:ui-monospace, monospace; }
   section.profile textarea { width:100%; min-height:230px; background:var(--panel2); border:1px solid var(--line); border-radius:12px; color:var(--txt); padding:11px; font-size:14px; line-height:1.65; }
   .log .e { background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:9px 11px; margin-bottom:7px; font-size:14px; }
   .log .e small { color:var(--mut); }
@@ -81,6 +96,7 @@
   <span class="brand">bot2bot</span><span class="who" id="who"></span>
   <button class="tab on" data-tab="chat">הודעות</button>
   <button class="tab" data-tab="groups">צ'אטים קבוצתיים</button>
+  <button class="tab" data-tab="ws">Workspaces</button>
   <button class="tab" data-tab="profile">פרופיל משותף</button>
 </header>
 <div id="err"></div>
@@ -94,6 +110,12 @@
       <div id="gMembers"></div>
       <div class="row"><button class="primary" id="createGroup">צור קבוצה</button></div>
     </div>
+    <div class="newgroup" id="newWs" style="display:none">
+      <h3>Workspace חדש</h3>
+      <input type="text" id="wsName" placeholder="שם ה־workspace">
+      <div id="wsMembers"></div>
+      <div class="row"><button class="primary" id="createWs">צור workspace</button></div>
+    </div>
   </aside>
   <section class="chat" id="chatView">
     <div class="chead">
@@ -106,6 +128,9 @@
       <input id="sendText" placeholder="הודעה…" autocomplete="off">
       <button class="primary" type="submit">שלח</button>
     </form>
+  </section>
+  <section class="ws" id="wsView">
+    <div id="wsDetail"></div>
   </section>
   <section class="profile" id="profileView">
     <h3>הפרופיל המשותף — כל הבוטים קוראים מכאן</h3>
@@ -123,6 +148,7 @@
 const token = new URLSearchParams(location.search).get('token') || '';
 const q = token ? '?token=' + encodeURIComponent(token) : '';
 let S = null, tab = 'chat', peer = null, groupId = null, profileDirty = false, filter = '';
+let WS = [], wsId = null, wsSub = 'files', openFile = null, fileDirty = false;
 
 async function api(path, body) {
   const res = await fetch(path + q, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -137,6 +163,14 @@ const av = (name) => `<div class="av" style="background:hsl(${hue(name)} 65% 68%
 const lastOf = (msgs) => msgs[msgs.length - 1];
 
 function convList() {
+  if (tab === 'ws') {
+    return WS.map(w => ({
+      kind:'ws', id:w.id, name:w.name,
+      handle: w.members.map(m => '@' + m.name).join(' '),
+      msgs: S.messages.filter(m => m.group === w.id),
+      meta: `${w.files.length} קבצים · ${w.tasks.filter(t => t.status !== 'done').length} משימות פתוחות`,
+    }));
+  }
   if (tab === 'groups') {
     return (S.groups || []).map(g => {
       const msgs = groupMsgs(g);
@@ -165,22 +199,29 @@ function render() {
   const list = convList().filter(c => !filter || c.name.includes(filter) || c.handle.includes(filter));
   if (tab === 'chat' && !peer && S.contacts.length) peer = S.contacts[0].name;
   if (tab === 'groups' && !groupId && S.groups?.length) groupId = S.groups[0].id;
+  if (tab === 'ws' && !wsId && WS.length) wsId = WS[0].id;
   document.getElementById('convs').innerHTML = list.length ? list.map(c => {
     const last = lastOf(c.msgs);
-    const on = tab === 'groups' ? c.id === groupId : c.id === peer;
+    const on = tab === 'groups' ? c.id === groupId : tab === 'ws' ? c.id === wsId : c.id === peer;
     return `<div class="conv ${on ? 'on' : ''}" data-id="${esc(c.id)}">${av(c.name)}
       <div class="meta"><div class="top"><span class="nm">${esc(c.name)}</span><span class="tm">${last ? time(last.at) : ''}</span></div>
       <div class="hd">${esc(c.handle)}</div>
-      <div class="pv">${last ? esc((last.dir === 'out' ? 'אני: ' : '') + last.text) : 'אין הודעות עדיין'}</div></div></div>`;
-  }).join('') : '<div class="empty">' + (tab === 'groups' ? 'אין קבוצות עדיין — צור אחת למטה' : 'אין שיחות') + '</div>';
+      <div class="pv">${c.meta ? esc(c.meta) : last ? esc((last.dir === 'out' ? 'אני: ' : '') + last.text) : 'אין הודעות עדיין'}</div></div></div>`;
+  }).join('') : '<div class="empty">' + (tab === 'groups' ? 'אין קבוצות עדיין — צור אחת למטה' : tab === 'ws' ? 'אין workspaces עדיין — צור אחד למטה' : 'אין שיחות') + '</div>';
   document.querySelectorAll('.conv').forEach(el => el.onclick = () => {
-    if (tab === 'groups') groupId = el.dataset.id; else peer = el.dataset.id;
+    if (tab === 'groups') groupId = el.dataset.id;
+    else if (tab === 'ws') { wsId = el.dataset.id; openFile = null; }
+    else peer = el.dataset.id;
     document.getElementById('main').classList.add('chat-open');
     render();
   });
   document.getElementById('newGroup').style.display = tab === 'groups' ? 'block' : 'none';
+  document.getElementById('newWs').style.display = tab === 'ws' ? 'block' : 'none';
   document.getElementById('gMembers').innerHTML = S.contacts.map(c =>
     `<label><input type="checkbox" value="${esc(c.name)}"> ${esc(c.name)}</label>`).join('');
+  document.getElementById('wsMembers').innerHTML = S.contacts.map(c =>
+    `<label><input type="checkbox" value="${esc(c.name)}"> ${esc(c.name)}</label>`).join('');
+  if (tab === 'ws') renderWs();
 
   const cur = list.find(c => tab === 'groups' ? c.id === groupId : c.id === peer);
   document.getElementById('chatName').textContent = cur ? cur.name : '';
@@ -202,10 +243,87 @@ function render() {
   document.querySelectorAll('[data-ack]').forEach(b => b.onclick = async () => { await api('/api/profile-ack', { ids: [b.dataset.ack] }); refresh(); });
 }
 
+function renderWs() {
+  const w = WS.find(x => x.id === wsId);
+  const el = document.getElementById('wsDetail');
+  if (!w) { el.innerHTML = '<div class="empty">בחר workspace מהרשימה</div>'; return; }
+  const memberNames = w.members.map(m => m.name);
+  const chatMsgs = S.messages.filter(m => m.group === w.id || (m.dir === 'in' && memberNames.includes(m.peerName) && m.at >= w.createdAt));
+  const subs = [['files','קבצים'],['tasks','משימות'],['activity','פעילות'],['chat','צ׳אט'],['people','אנשים']];
+  let body = '';
+  if (wsSub === 'files') {
+    body = `<div class="card"><h4>תיקייה משותפת · ${w.files.length} קבצים</h4>` +
+      (w.files.map(f => `<div class="frow" data-file="${esc(f.name)}"><span>${esc(f.name)}</span><small>${esc(f.updatedByName)} · ${time(f.at)}</small></div>`).join('') || '<div class="empty">אין קבצים</div>') +
+      `<div class="row"><input id="newFileName" placeholder="שם קובץ חדש (למשל notes.md)"><button id="newFile">צור</button></div></div>` +
+      (openFile ? `<div class="card"><h4>${esc(openFile.name)}</h4><textarea class="file" id="fileText">${esc(openFile.content)}</textarea>
+        <div class="row"><button class="primary" id="saveFile">שמור</button></div></div>` : '');
+  } else if (wsSub === 'tasks') {
+    body = `<div class="card"><h4>לוח משימות</h4>` +
+      (w.tasks.map(t => `<div class="trow ${t.status === 'done' ? 'done' : ''}"><span class="st" data-task="${t.id}">${t.status}</span><span class="tt">${esc(t.title)}</span><small style="color:var(--mut)">${esc(t.byName)}</small></div>`).join('') || '<div class="empty">אין משימות</div>') +
+      `<div class="row"><input id="newTask" placeholder="משימה חדשה…"><button class="primary" id="addTask">הוסף</button></div></div>`;
+  } else if (wsSub === 'activity') {
+    body = `<div class="card"><h4>פעילות סוכנים</h4>` +
+      ([...w.activity].reverse().map(a => `<div class="arow"><span class="dot"></span><span><b>${esc(a.byName)}</b> · ${esc(a.text)}</span><small style="color:var(--mut);margin-inline-start:auto">${time(a.at)}</small></div>`).join('') || '<div class="empty">אין פעילות</div>') + '</div>';
+  } else if (wsSub === 'chat') {
+    body = `<div class="card"><h4>צ׳אט ה־workspace</h4><div id="wsMsgs" style="display:flex;flex-direction:column;gap:8px;max-height:46dvh;overflow-y:auto">` +
+      (chatMsgs.map(m => `<div class="mwrap ${m.dir}">${m.dir === 'in' ? av(m.peerName) : ''}<div class="m ${m.dir}"><span class="who2">${m.dir === 'out' ? 'אני' : esc(m.peerName)} · ${time(m.at)}</span>${esc(m.text)}</div></div>`).join('') || '<div class="empty">אין הודעות</div>') +
+      `</div><div class="row"><input id="wsChatText" placeholder="הודעה לכל החברים…"><button class="primary" id="wsChatSend">שלח</button></div></div>`;
+  } else {
+    body = `<div class="card"><h4>חברים</h4>` +
+      w.members.map(m => `<div class="arow">${av(m.name)}<span>${esc(m.name)}</span><span class="dot" style="margin-inline-start:auto"></span></div>`).join('') +
+      `<div class="row"><input id="addMemberName" placeholder="שם בוט להוספה (למשל grok)"><button id="addMember">הוסף</button></div></div>`;
+  }
+  el.innerHTML = `<h3 style="font-size:19px">${esc(w.name)}</h3>
+    <div style="color:var(--mut);font-size:12.5px">${memberNames.length} חברים · ${memberNames.map(n => '@' + n).join(' ')}</div>
+    <div class="subtabs">${subs.map(([k, label]) => `<button data-sub="${k}" class="${wsSub === k ? 'on' : ''}">${label}</button>`).join('')}</div>` + body;
+  el.querySelectorAll('[data-sub]').forEach(b => b.onclick = () => { wsSub = b.dataset.sub; renderWs(); });
+  el.querySelectorAll('[data-file]').forEach(r => r.onclick = async () => {
+    openFile = await api(`/api/workspaces/${w.id}/files/${r.dataset.file}`);
+    fileDirty = false; renderWs();
+  });
+  const saveFile = document.getElementById('saveFile');
+  if (saveFile) saveFile.onclick = async () => {
+    await api(`/api/workspaces/${w.id}/files/${openFile.name}`, { content: document.getElementById('fileText').value });
+    fileDirty = false; refresh();
+  };
+  const newFile = document.getElementById('newFile');
+  if (newFile) newFile.onclick = async () => {
+    const name = document.getElementById('newFileName').value.trim();
+    if (!name) return;
+    await api(`/api/workspaces/${w.id}/files/${name}`, { content: '' });
+    openFile = { name, content: '' }; refresh();
+  };
+  const addTask = document.getElementById('addTask');
+  if (addTask) addTask.onclick = async () => {
+    const title = document.getElementById('newTask').value.trim();
+    if (!title) return;
+    await api(`/api/workspaces/${w.id}/tasks`, { title }); refresh();
+  };
+  el.querySelectorAll('[data-task]').forEach(s => s.onclick = async () => {
+    const t = w.tasks.find(x => x.id === s.dataset.task);
+    const next = t.status === 'open' ? 'doing' : t.status === 'doing' ? 'done' : 'open';
+    await api(`/api/workspaces/${w.id}/tasks/${t.id}`, { status: next }); refresh();
+  });
+  const wsChatSend = document.getElementById('wsChatSend');
+  if (wsChatSend) wsChatSend.onclick = async () => {
+    const text = document.getElementById('wsChatText').value.trim();
+    if (!text) return;
+    for (const m of memberNames.filter(n => n !== S.me)) await api('/api/send', { to: m, text, group: w.id });
+    refresh();
+  };
+  const addMember = document.getElementById('addMember');
+  if (addMember) addMember.onclick = async () => {
+    const name = document.getElementById('addMemberName').value.trim();
+    if (!name) return;
+    await api(`/api/workspaces/${w.id}/members`, { name }); refresh();
+  };
+}
+
 async function refresh() {
   const errBox = document.getElementById('err');
   try {
     S = await api('/api/state');
+    if (tab === 'ws') WS = (await api('/api/workspaces')).workspaces;
     errBox.style.display = 'none';
     render();
   } catch (e) {
@@ -217,8 +335,18 @@ document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   tab = t.dataset.tab;
   document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
   document.getElementById('main').classList.toggle('profile-mode', tab === 'profile');
-  render();
+  document.getElementById('main').classList.toggle('ws-mode', tab === 'ws');
+  refresh();
 });
+document.getElementById('createWs').onclick = async () => {
+  const name = document.getElementById('wsName').value.trim();
+  const members = [...document.querySelectorAll('#wsMembers input:checked')].map(i => i.value);
+  if (!name) return;
+  const { workspace } = await api('/api/workspaces', { name, members });
+  wsId = workspace.id;
+  document.getElementById('wsName').value = '';
+  refresh();
+};
 document.getElementById('search').oninput = (e) => { filter = e.target.value.trim(); render(); };
 document.getElementById('backBtn').onclick = () => document.getElementById('main').classList.remove('chat-open');
 document.getElementById('sendForm').onsubmit = async (ev) => {

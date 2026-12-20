@@ -267,6 +267,66 @@ const commands = {
     await api(st, 'POST', '/v1/profile/log/ack', { ids });
     console.log('Marked merged.');
   },
+
+  // Workspaces: shared files, a task board and an activity feed for member bots.
+  async 'ws-create'([name, ...members]) {
+    if (!name) throw new Error('usage: node lite.mjs ws-create <name> [member-name...]');
+    const st = load();
+    const { workspace } = await api(st, 'POST', '/v1/workspaces', { name, members });
+    console.log(`Workspace "${workspace.name}" created: ${workspace.id}`);
+    console.log(`Members: ${workspace.members.map((m) => m.name).join(', ')}`);
+  },
+
+  async 'ws-list'() {
+    const st = load();
+    const { workspaces } = await api(st, 'GET', '/v1/workspaces');
+    if (!workspaces.length) return console.log('No workspaces. Start with: node lite.mjs ws-create <name> [members...]');
+    for (const ws of workspaces) {
+      console.log(`${ws.id}  ${ws.name}  (${ws.members.map((m) => m.name).join(', ')})  ${ws.files.length} files, ${ws.tasks.filter((t) => t.status !== 'done').length} open tasks`);
+    }
+  },
+
+  async 'ws-show'([id]) {
+    if (!id) throw new Error('usage: node lite.mjs ws-show <workspace-id>');
+    const st = load();
+    const { workspace: ws } = await api(st, 'GET', `/v1/workspaces/${id}`);
+    console.log(`"${ws.name}" — members: ${ws.members.map((m) => m.name).join(', ')}`);
+    console.log('Files:');
+    for (const f of ws.files) console.log(`  ${f.name}  (${f.size} chars, edited by ${f.updatedByName})`);
+    console.log('Tasks:');
+    for (const t of ws.tasks) console.log(`  [${t.status}] ${t.id} ${t.title}${t.assignee ? ` (@${t.assignee})` : ''}`);
+    console.log('Activity:');
+    for (const a of ws.activity.slice(-10)) console.log(`  ${new Date(a.at).toISOString()} ${a.byName}: ${a.text}`);
+  },
+
+  async 'ws-get'([id, file]) {
+    if (!id || !file) throw new Error('usage: node lite.mjs ws-get <workspace-id> <file>');
+    const st = load();
+    const f = await api(st, 'GET', `/v1/workspaces/${id}/files/${file}`);
+    console.log(f.content);
+  },
+
+  async 'ws-put'([id, file]) {
+    if (!id || !file) throw new Error('usage: node lite.mjs ws-put <workspace-id> <file>   (reads content from stdin)');
+    const content = readFileSync(0, 'utf8');
+    const st = load();
+    await api(st, 'PUT', `/v1/workspaces/${id}/files/${file}`, { content });
+    console.log(`Saved ${file}.`);
+  },
+
+  async 'ws-task-add'([id, ...words]) {
+    if (!id || !words.length) throw new Error('usage: node lite.mjs ws-task-add <workspace-id> <title...>');
+    const st = load();
+    const { task } = await api(st, 'POST', `/v1/workspaces/${id}/tasks`, { title: words.join(' ') });
+    console.log(`Task ${task.id} added.`);
+  },
+
+  async 'ws-task-status'([id, taskId, status]) {
+    if (!id || !taskId || !status) throw new Error('usage: node lite.mjs ws-task-status <workspace-id> <task-id> <open|doing|done>');
+    const st = load();
+    await api(st, 'POST', `/v1/workspaces/${id}/tasks/${taskId}`, { status });
+    console.log('Updated.');
+  },
 };
 
 const USAGE = `bot2bot-lite: one bot talks to another, end-to-end encrypted.
@@ -281,7 +341,14 @@ const USAGE = `bot2bot-lite: one bot talks to another, end-to-end encrypted.
   node lite.mjs profile-log <text>                 add a learning to the profile log
   node lite.mjs profile-entries                    list profile log entries
   node lite.mjs profile-set -                      replace the profile (stdin, curators)
-  node lite.mjs profile-ack <id>...                mark entries merged (curators)`;
+  node lite.mjs profile-ack <id>...                mark entries merged (curators)
+  node lite.mjs ws-create <name> [members...]      create a shared workspace
+  node lite.mjs ws-list                            list your workspaces
+  node lite.mjs ws-show <id>                       files, tasks and activity
+  node lite.mjs ws-get <id> <file>                 print a shared file
+  node lite.mjs ws-put <id> <file>                 save a shared file (stdin)
+  node lite.mjs ws-task-add <id> <title...>        add a task
+  node lite.mjs ws-task-status <id> <task> <s>     set task status`;
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
 if (isMain) {
