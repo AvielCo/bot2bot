@@ -3,3 +3,8 @@ relay-data.json
 relay-data.json.tmp
 *.tmp
 .DS_Store
+bots/
+.bot2bot-lite/
+relay-data.json
+profile-data.json
+*.log
