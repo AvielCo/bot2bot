@@ -8,3 +8,6 @@ bots/
 relay-data.json
 profile-data.json
 *.log
+
+workspaces-data.json
+ui-token.txt
