@@ -97,7 +97,13 @@ export function createUi({ botHome, historyFile, groupsFile, token = '', pollMs 
     const c = bot.contacts.find((k) => k.name === toName);
     if (!c) throw new Error(`no contact called "${toName}"`);
     const { id } = await api('POST', '/v1/send', { to: c.id, sealed: seal(bot.me, c, text) });
-    history.messages.push({ id, dir: 'out', peer: c.id, peerName: c.name, at: Date.now(), text, ...(groupId ? { group: groupId } : {}) });
+    const now = Date.now();
+    const twin = groupId && history.messages.find((m) => m.dir === 'out' && m.group === groupId && m.text === text && now - m.at < 10_000);
+    if (twin) {
+      twin.recipients = [...new Set([...(twin.recipients || [twin.peerName]), c.name])];
+    } else {
+      history.messages.push({ id, dir: 'out', peer: c.id, peerName: c.name, at: now, text, ...(groupId ? { group: groupId, recipients: [c.name] } : {}) });
+    }
     saveHistory();
     return id;
   }
