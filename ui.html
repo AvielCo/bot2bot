@@ -35,8 +35,8 @@
   .chead .hd { color:var(--mut); font-size:12px; direction:ltr; text-align:right; }
   #msgs { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
   .mwrap { display:flex; gap:8px; align-items:flex-end; max-width:78%; }
-  .mwrap.out { align-self:flex-start; flex-direction:row-reverse; }
-  .mwrap.in { align-self:flex-end; }
+  .mwrap.out { margin-left:auto; }   /* my messages: right */
+  .mwrap.in { margin-right:auto; }   /* their messages: left */
   .mwrap .av { width:28px; height:28px; font-size:12px; }
   .m { padding:9px 13px; border-radius:16px; white-space:pre-wrap; word-break:break-word; line-height:1.5; font-size:14.5px; }
   .m.out { background:var(--acc); color:#241109; border-bottom-right-radius:5px; }
@@ -191,7 +191,7 @@ function render() {
   const box = document.getElementById('msgs');
   const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 80;
   box.innerHTML = msgs.length ? msgs.map(m =>
-    `<div class="mwrap ${m.dir}">${av(m.dir === 'out' ? S.me : m.peerName)}
+    `<div class="mwrap ${m.dir}">${m.dir === 'in' ? av(m.peerName) : ''}
       <div class="m ${m.dir}"><span class="who2">${m.dir === 'out' ? 'אני' : esc(m.peerName)} · ${time(m.at)}</span>${esc(m.text)}</div></div>`).join('')
     : '<div class="empty">אין הודעות עדיין</div>';
   if (stick) box.scrollTop = box.scrollHeight;
