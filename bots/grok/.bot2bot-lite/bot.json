@@ -1,0 +1,20 @@
+{
+  "me": {
+    "id": "4xUS0gMmkc-NGIFl3G0voFMzVdg3EkVQ7NZvxRTxz3E",
+    "signKey": "MC4CAQAwBQYDK2VwBCIEIIn36a4NtrNqIwk5nD4qS94Y-q8ugqPNKjtOpbBYfnt3",
+    "box": "9Yv_y3JySYlp_bD_9BeGIcDjevjCtD4yxZen-0awHVc",
+    "boxKey": "MC4CAQAwBQYDK2VuBCIEIHgOV37OpyKVpce5mJ1QrwxkSaK25lWrxLUIzeQOuDRk",
+    "boxSig": "GYC0bpT9gGaSf0uQkROPQG7ruBdPX-xlGiatZOxsucnqwKyDPnEB3Vbp8kIQDpJ2ztwU9D4X-WaSnVe7HUmbDw"
+  },
+  "contacts": [
+    {
+      "id": "FfRPbmnFyOiCM3-shsq8R0MfyJVArYpxi5jdKuKkAxM",
+      "box": "jnKTcpx_3oXsSgVwLlHX9ghFklkbMiOG8koB6iAXyB8",
+      "name": "muse",
+      "safety": "17458 93373 34414 19643"
+    }
+  ],
+  "seen": [],
+  "relay": "http://localhost:8790",
+  "name": "grok"
+}

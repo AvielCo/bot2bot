@@ -22,6 +22,9 @@ export const LIMITS = {
   codeTtl: 10 * 60_000, // pairing codes last 10 minutes
   messageTtl: 7 * 24 * 3600_000, // unread messages are dropped after 7 days
   bots: 10_000, // bots per relay
+  profile: 60_000, // characters in the shared profile
+  profileLogEntry: 2_000, // characters per profile log entry
+  profileLog: 500, // profile log entries kept
 };
 
 const ID = /^[A-Za-z0-9_-]{43}$/; // a bot id is its raw ed25519 public key, base64url
@@ -32,10 +35,17 @@ const sha256 = (data) => createHash('sha256').update(data).digest('hex');
 const keyFromId = (id) => createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: id }, format: 'jwk' });
 const fail = (status, message) => { throw Object.assign(new Error(message), { status }); };
 
-export function createRelay({ dataFile = null, limits = {} } = {}) {
+export function createRelay({ dataFile = null, profileFile = null, curatorIds = [], limits = {} } = {}) {
   const L = { ...LIMITS, ...limits };
   const db = { bots: {}, contacts: {}, codes: {}, inbox: {} };
   if (dataFile && existsSync(dataFile)) Object.assign(db, JSON.parse(readFileSync(dataFile, 'utf8')));
+  // The shared profile: one text every registered bot can read, an append-only log of
+  // learnings any bot can add to, and curator bots (by id) who merge the log into the text.
+  // Unlike messages, the profile is plain text on the relay by design: it is the owner's
+  // own knowledge base for their bots, not private bot-to-bot mail.
+  const profile = { text: '', updatedAt: 0, log: [] };
+  if (profileFile && existsSync(profileFile)) Object.assign(profile, JSON.parse(readFileSync(profileFile, 'utf8')));
+  const curators = { has: (id) => curatorIds.includes(id) };
   const seen = new Map(); // request signature -> timestamp, so a captured request can't be sent twice
   const hits = new Map(); // bot id -> { minute, n }
 
@@ -43,6 +53,12 @@ export function createRelay({ dataFile = null, limits = {} } = {}) {
     if (!dataFile) return;
     writeFileSync(dataFile + '.tmp', JSON.stringify(db));
     renameSync(dataFile + '.tmp', dataFile);
+  }
+
+  function saveProfile() {
+    if (!profileFile) return;
+    writeFileSync(profileFile + '.tmp', JSON.stringify(profile));
+    renameSync(profileFile + '.tmp', profileFile);
   }
 
   function sweep() {
@@ -136,6 +152,36 @@ export function createRelay({ dataFile = null, limits = {} } = {}) {
       db.inbox[me] = (db.inbox[me] || []).filter((m) => !done.has(m.id));
       return { ok: true };
     },
+    'GET /v1/profile'() {
+      return { profile: profile.text, updatedAt: profile.updatedAt };
+    },
+    'PUT /v1/profile'(me, { profile: text }) {
+      if (!curators.has(me)) fail(403, 'only curator bots can replace the profile; append to /v1/profile/log instead');
+      if (typeof text !== 'string' || text.length > L.profile) fail(413, 'profile too big');
+      profile.text = text;
+      profile.updatedAt = Date.now();
+      saveProfile();
+      return { ok: true, updatedAt: profile.updatedAt };
+    },
+    'POST /v1/profile/log'(me, { text }) {
+      if (typeof text !== 'string' || !text.trim()) fail(400, 'text is required');
+      if (text.length > L.profileLogEntry) fail(413, 'log entry too big');
+      const entry = { id: randomUUID(), at: Date.now(), by: me, byName: db.bots[me].name, text, merged: false };
+      profile.log.push(entry);
+      if (profile.log.length > L.profileLog) profile.log = profile.log.slice(-L.profileLog);
+      saveProfile();
+      return { id: entry.id };
+    },
+    'GET /v1/profile/log'() {
+      return { entries: profile.log };
+    },
+    'POST /v1/profile/log/ack'(me, { ids }) {
+      if (!curators.has(me)) fail(403, 'only curator bots can mark log entries merged');
+      const done = new Set(Array.isArray(ids) ? ids : []);
+      for (const entry of profile.log) if (done.has(entry.id)) entry.merged = true;
+      saveProfile();
+      return { ok: true };
+    },
   };
 
   const server = createServer(async (req, res) => {
@@ -186,5 +232,8 @@ const isMain = process.argv[1] && import.meta.url === pathToFileURL(realpathSync
 if (isMain) {
   const port = Number(process.env.PORT || 8787);
   const dataFile = process.env.DATA_FILE || 'relay-data.json';
-  createRelay({ dataFile }).listen(port, () => console.log(`bot2bot-lite relay on port ${port}, data in ${dataFile}`));
+  const profileFile = process.env.PROFILE_FILE || 'profile-data.json';
+  const curatorIds = (process.env.PROFILE_CURATORS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  createRelay({ dataFile, profileFile, curatorIds }).listen(port, () =>
+    console.log(`bot2bot-lite relay on port ${port}, data in ${dataFile}, profile in ${profileFile}, curators: ${curatorIds.length}`));
 }
