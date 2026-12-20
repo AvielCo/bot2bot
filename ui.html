@@ -16,6 +16,14 @@
   button.on { background: #2b4a7a; }
   main { flex: 1; display: flex; min-height: 0; }
   aside { width: 200px; border-inline-end: 1px solid #232b38; padding: 10px; overflow-y: auto; }
+  @media (max-width: 640px) {
+    main { flex-direction: column; }
+    aside { width: auto; border-inline-end: none; border-bottom: 1px solid #232b38; padding: 8px; display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; }
+    aside .c { margin-bottom: 0; white-space: nowrap; }
+    aside .c small { display: none; }
+    .m { max-width: 88%; }
+  }
+  #err { display: none; background: #4a2230; color: #ffd7e0; padding: 8px 12px; font-size: 13px; }
   aside .c { padding: 9px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px; }
   aside .c.on { background: #1d2634; }
   aside .c small { display: block; color: #8fa3bf; font-size: 11px; margin-top: 2px; direction: ltr; text-align: right; }
@@ -45,6 +53,7 @@
   <button id="tabChat" class="on">צ'אט</button>
   <button id="tabProfile">פרופיל משותף</button>
 </header>
+<div id="err"></div>
 <main>
   <aside id="contacts"></aside>
   <section class="chat" id="chatView">
@@ -101,7 +110,15 @@ function render() {
 }
 
 async function refresh() {
-  try { S = await api('/api/state'); render(); } catch (e) { console.error(e); }
+  const errBox = document.getElementById('err');
+  try {
+    S = await api('/api/state');
+    errBox.style.display = 'none';
+    render();
+  } catch (e) {
+    errBox.style.display = 'block';
+    errBox.textContent = 'שגיאת חיבור לשרת: ' + e.message + ' — נסה לרענן את הדף';
+  }
 }
 document.getElementById('sendForm').onsubmit = async (ev) => {
   ev.preventDefault();
