@@ -426,6 +426,7 @@ document.getElementById('sendForm').onsubmit = async (ev) => {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
+  autogrow(input);
   if (tab === 'groups') { if (groupId) await api('/api/send', { group: groupId, text }); }
   else if (peer) await api('/api/send', { to: peer, text });
   refresh();
@@ -448,7 +449,8 @@ document.getElementById('addLog').onclick = async () => {
   const input = document.getElementById('logText');
   if (!input.value.trim()) return;
   await api('/api/profile-log', { text: input.value.trim() });
-  input.value = ''; refresh();
+  input.value = '';
+  autogrow(input); refresh();
 };
 applyRoute();
 refresh();
