@@ -154,6 +154,35 @@ test('shared profile: bots read and append, only curators replace', async () => 
   assert.match(await lite(anna, 'profile-entries'), /✓/);
 });
 
+test('workspaces: members share files and tasks, strangers are refused', async () => {
+  assert.match(await lite(tom, 'ws-create', 'proposal', 'anna'), /created: ws-/);
+  const list = await lite(anna, 'ws-list');
+  const id = list.match(/(ws-[\w-]+)/)[1];
+  assert.match(list, /proposal/);
+  const put = await new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [LITE, 'ws-put', id, 'notes.md'], { env: { ...process.env, HOME: anna } });
+    let out = '';
+    child.stdout.on('data', (d) => (out += d));
+    child.on('error', reject);
+    child.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(`ws-put exited ${code}`))));
+    child.stdin.end('Hosting is counted twice.');
+  });
+  assert.match(put, /Saved notes\.md/);
+  assert.match(await lite(tom, 'ws-get', id, 'notes.md'), /Hosting is counted twice\./);
+  assert.match(await lite(tom, 'ws-task-add', id, 'Fix the quote'), /added/);
+  const show = await lite(anna, 'ws-show', id);
+  assert.match(show, /\[open\].*Fix the quote/);
+  assert.match(show, /anna: edited notes\.md/);
+  const taskId = show.match(/\[open\] (\S+) Fix the quote/)[1];
+  assert.match(await lite(anna, 'ws-task-status', id, taskId, 'done'), /Updated/);
+  assert.match(await lite(tom, 'ws-show', id), /\[done\].*Fix the quote/);
+  // A non-member cannot read the workspace.
+  const miaHome = mkdtempSync(join(tmp, 'mia2-'));
+  await lite(miaHome, 'init', '--relay', relay, '--name', 'mia2');
+  const res = await raw(state(miaHome).me, 'GET', `/v1/workspaces/${id}`);
+  assert.equal(res.status, 403);
+});
+
 test('the relay only delivers between paired bots', async () => {
   const t = state(tom);
   const stranger = mkdtempSync(join(tmp, 'mia-'));

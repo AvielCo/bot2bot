@@ -163,11 +163,30 @@ export function createUi({ botHome, historyFile, groupsFile, token = '', pollMs 
       }
       if (req.method === 'POST' && url.pathname === '/api/send') {
         if (!body.text || (!body.to && !body.group)) return reply(400, { error: 'text and to/group are required' });
+        if (body.group && body.to) return reply(200, { id: await send(body.to, body.text, body.group) });
         if (body.group) return reply(200, { ids: await sendGroup(body.group, body.text) });
         return reply(200, { id: await send(body.to, body.text) });
       }
       if (req.method === 'POST' && url.pathname === '/api/groups') {
         return reply(200, { group: createGroup(body.name, Array.isArray(body.members) ? body.members : []) });
+      }
+      if (url.pathname === '/api/workspaces' && req.method === 'GET') {
+        return reply(200, await api('GET', '/v1/workspaces'));
+      }
+      if (url.pathname === '/api/workspaces' && req.method === 'POST') {
+        return reply(200, await api('POST', '/v1/workspaces', { name: body.name, members: body.members || [] }));
+      }
+      const wsMatch = url.pathname.match(/^\/api\/workspaces\/([\w-]+)(\/.*)?$/);
+      if (wsMatch) {
+        const rest = wsMatch[2] || '';
+        if (req.method === 'GET' && !rest) return reply(200, await api('GET', `/v1/workspaces/${wsMatch[1]}`));
+        if (req.method === 'POST' && rest === '/members') return reply(200, await api('POST', `/v1/workspaces/${wsMatch[1]}/members`, { name: body.name }));
+        const fileMatch = rest.match(/^\/files\/([\w.-]+)$/);
+        if (fileMatch && req.method === 'GET') return reply(200, await api('GET', `/v1/workspaces/${wsMatch[1]}/files/${fileMatch[1]}`));
+        if (fileMatch && req.method === 'POST') return reply(200, await api('PUT', `/v1/workspaces/${wsMatch[1]}/files/${fileMatch[1]}`, { content: body.content }));
+        if (req.method === 'POST' && rest === '/tasks') return reply(200, await api('POST', `/v1/workspaces/${wsMatch[1]}/tasks`, { title: body.title, assignee: body.assignee }));
+        const taskMatch = rest.match(/^\/tasks\/([\w-]+)$/);
+        if (taskMatch && req.method === 'POST') return reply(200, await api('POST', `/v1/workspaces/${wsMatch[1]}/tasks/${taskMatch[1]}`, { status: body.status }));
       }
       if (req.method === 'POST' && url.pathname === '/api/profile-log') {
         return reply(200, await api('POST', '/v1/profile/log', { text: body.text }));
