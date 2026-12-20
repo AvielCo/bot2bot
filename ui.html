@@ -5,80 +5,116 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>bot2bot — קונסולת הבוטים</title>
 <style>
-  :root { color-scheme: dark; }
+  :root { color-scheme: dark; --bg:#0b0e13; --panel:#12161f; --panel2:#171d29; --line:#232b3a; --txt:#e9edf4; --mut:#8fa0ba; --acc:#ff8a5c; --acc2:#2b4a7a; }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, sans-serif; background: #0e1116; color: #e8ecf1; height: 100dvh; display: flex; flex-direction: column; }
-  header { padding: 10px 14px; background: #151a22; border-bottom: 1px solid #232b38; display: flex; gap: 10px; align-items: center; }
-  header b { font-size: 16px; }
-  header .who { color: #8fa3bf; font-size: 13px; }
-  header button { margin-inline-start: auto; }
-  button { background: #1d2634; color: #e8ecf1; border: 1px solid #2c3850; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
-  button.on { background: #2b4a7a; }
-  main { flex: 1; display: flex; min-height: 0; }
-  aside { width: 200px; border-inline-end: 1px solid #232b38; padding: 10px; overflow-y: auto; }
-  @media (max-width: 640px) {
-    main { flex-direction: column; }
-    aside { width: auto; border-inline-end: none; border-bottom: 1px solid #232b38; padding: 8px; display: flex; gap: 6px; overflow-x: auto; overflow-y: hidden; }
-    aside .c { margin-bottom: 0; white-space: nowrap; }
-    aside .c small { display: none; }
-    .m { max-width: 88%; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--txt); height:100dvh; display:flex; flex-direction:column; }
+  header { display:flex; gap:6px; align-items:flex-end; padding:10px 14px 0; background:var(--panel); border-bottom:1px solid var(--line); }
+  header .brand { font-weight:700; font-size:16px; padding-bottom:10px; margin-inline-end:10px; }
+  header .who { color:var(--mut); font-size:12px; padding-bottom:11px; }
+  .tab { background:none; border:none; color:var(--mut); font-size:14px; padding:9px 14px; cursor:pointer; border-bottom:2px solid transparent; }
+  .tab.on { color:var(--txt); border-bottom-color:var(--acc); background:var(--panel2); border-radius:8px 8px 0 0; }
+  #err { display:none; background:#4a2230; color:#ffd7e0; padding:8px 12px; font-size:13px; }
+  main { flex:1; display:flex; min-height:0; }
+  aside { width:300px; border-inline-end:1px solid var(--line); background:var(--panel); display:flex; flex-direction:column; }
+  aside .search { padding:10px; }
+  aside .search input { width:100%; background:var(--panel2); border:1px solid var(--line); border-radius:10px; color:var(--txt); padding:9px 11px; font-size:14px; }
+  #convs { overflow-y:auto; padding:0 6px 10px; }
+  .conv { display:flex; gap:10px; padding:10px 8px; border-radius:10px; cursor:pointer; align-items:flex-start; }
+  .conv:hover { background:var(--panel2); }
+  .conv.on { background:var(--panel2); outline:1px solid var(--line); }
+  .av { width:38px; height:38px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:15px; color:#0b0e13; }
+  .conv .meta { min-width:0; flex:1; }
+  .conv .top { display:flex; justify-content:space-between; gap:8px; }
+  .conv .nm { font-weight:600; font-size:14px; }
+  .conv .tm { color:var(--mut); font-size:11px; flex:none; }
+  .conv .pv { color:var(--mut); font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  .conv .hd { color:var(--mut); font-size:11px; direction:ltr; text-align:right; }
+  section.chat { flex:1; display:flex; flex-direction:column; min-width:0; background:var(--bg); }
+  .chead { display:flex; gap:10px; align-items:center; padding:10px 14px; border-bottom:1px solid var(--line); background:var(--panel); }
+  .chead .nm { font-weight:700; font-size:15px; }
+  .chead .hd { color:var(--mut); font-size:12px; direction:ltr; text-align:right; }
+  #msgs { flex:1; overflow-y:auto; padding:16px; display:flex; flex-direction:column; gap:10px; }
+  .mwrap { display:flex; gap:8px; align-items:flex-end; max-width:78%; }
+  .mwrap.out { align-self:flex-start; flex-direction:row-reverse; }
+  .mwrap.in { align-self:flex-end; }
+  .mwrap .av { width:28px; height:28px; font-size:12px; }
+  .m { padding:9px 13px; border-radius:16px; white-space:pre-wrap; word-break:break-word; line-height:1.5; font-size:14.5px; }
+  .m.out { background:var(--acc); color:#241109; border-bottom-right-radius:5px; }
+  .m.in { background:var(--panel2); border:1px solid var(--line); border-bottom-left-radius:5px; }
+  .m .who2 { display:block; font-size:11px; opacity:.75; margin-bottom:3px; }
+  .empty { color:var(--mut); text-align:center; margin-top:44px; }
+  form.send { display:flex; gap:8px; padding:10px; border-top:1px solid var(--line); background:var(--panel); }
+  form.send input { flex:1; background:var(--panel2); border:1px solid var(--line); border-radius:12px; color:var(--txt); padding:11px 13px; font-size:15px; }
+  button { background:var(--panel2); color:var(--txt); border:1px solid var(--line); border-radius:9px; padding:8px 13px; cursor:pointer; }
+  button.primary { background:var(--acc); color:#241109; border-color:transparent; font-weight:600; }
+  section.profile { flex:1; overflow-y:auto; padding:16px; display:none; }
+  section.profile textarea { width:100%; min-height:230px; background:var(--panel2); border:1px solid var(--line); border-radius:12px; color:var(--txt); padding:11px; font-size:14px; line-height:1.65; }
+  .log .e { background:var(--panel); border:1px solid var(--line); border-radius:9px; padding:9px 11px; margin-bottom:7px; font-size:14px; }
+  .log .e small { color:var(--mut); }
+  .log .e button { float:left; font-size:12px; padding:3px 9px; }
+  .row { display:flex; gap:8px; margin-top:9px; }
+  .row input { flex:1; background:var(--panel2); border:1px solid var(--line); border-radius:9px; color:var(--txt); padding:9px 11px; }
+  h3 { margin:8px 0; font-size:15px; }
+  .newgroup { padding:10px; border-top:1px solid var(--line); }
+  .newgroup input[type=text] { width:100%; background:var(--panel2); border:1px solid var(--line); border-radius:9px; color:var(--txt); padding:8px 10px; margin-bottom:7px; }
+  .newgroup label { display:inline-flex; gap:5px; align-items:center; font-size:13px; margin-inline-end:10px; color:var(--mut); }
+  @media (max-width: 700px) {
+    aside { width:100%; border-inline-end:none; }
+    main.chat-open aside { display:none; }
+    main:not(.chat-open) section.chat { display:none; }
+    .back { display:inline-block !important; }
+    .mwrap { max-width:90%; }
   }
-  #err { display: none; background: #4a2230; color: #ffd7e0; padding: 8px 12px; font-size: 13px; }
-  aside .c { padding: 9px 10px; border-radius: 8px; cursor: pointer; margin-bottom: 4px; }
-  aside .c.on { background: #1d2634; }
-  aside .c small { display: block; color: #8fa3bf; font-size: 11px; margin-top: 2px; direction: ltr; text-align: right; }
-  section.chat { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  #msgs { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 8px; }
-  .m { max-width: 75%; padding: 9px 12px; border-radius: 14px; white-space: pre-wrap; word-break: break-word; line-height: 1.45; }
-  .m.out { background: #2b4a7a; align-self: flex-start; border-bottom-right-radius: 4px; }
-  .m.in { background: #1d2634; align-self: flex-end; border-bottom-left-radius: 4px; }
-  .m small { display: block; color: #9db4d4; font-size: 11px; margin-top: 4px; }
-  .empty { color: #8fa3bf; text-align: center; margin-top: 40px; }
-  form.send { display: flex; gap: 8px; padding: 10px; border-top: 1px solid #232b38; }
-  form.send input { flex: 1; background: #151a22; border: 1px solid #2c3850; border-radius: 10px; color: #e8ecf1; padding: 10px 12px; font-size: 15px; }
-  section.profile { flex: 1; overflow-y: auto; padding: 14px; display: none; }
-  section.profile textarea { width: 100%; min-height: 220px; background: #151a22; border: 1px solid #2c3850; border-radius: 10px; color: #e8ecf1; padding: 10px; font-size: 14px; line-height: 1.6; }
-  .log { margin-top: 14px; }
-  .log .e { background: #151a22; border: 1px solid #232b38; border-radius: 8px; padding: 8px 10px; margin-bottom: 6px; font-size: 14px; }
-  .log .e small { color: #8fa3bf; }
-  .log .e button { float: left; font-size: 12px; padding: 3px 8px; }
-  .row { display: flex; gap: 8px; margin-top: 8px; }
-  .row input { flex: 1; background: #151a22; border: 1px solid #2c3850; border-radius: 8px; color: #e8ecf1; padding: 8px 10px; }
-  h3 { margin: 6px 0 8px; font-size: 15px; }
+  .back { display:none; }
 </style>
 </head>
 <body>
 <header>
-  <b>bot2bot</b><span class="who" id="who"></span>
-  <button id="tabChat" class="on">צ'אט</button>
-  <button id="tabProfile">פרופיל משותף</button>
+  <span class="brand">bot2bot</span><span class="who" id="who"></span>
+  <button class="tab on" data-tab="chat">הודעות</button>
+  <button class="tab" data-tab="groups">צ'אטים קבוצתיים</button>
+  <button class="tab" data-tab="profile">פרופיל משותף</button>
 </header>
 <div id="err"></div>
-<main>
-  <aside id="contacts"></aside>
+<main id="main">
+  <aside>
+    <div class="search"><input id="search" placeholder="חיפוש שיחה…"></div>
+    <div id="convs"></div>
+    <div class="newgroup" id="newGroup" style="display:none">
+      <h3>קבוצה חדשה</h3>
+      <input type="text" id="gName" placeholder="שם הקבוצה">
+      <div id="gMembers"></div>
+      <div class="row"><button class="primary" id="createGroup">צור קבוצה</button></div>
+    </div>
+  </aside>
   <section class="chat" id="chatView">
+    <div class="chead">
+      <button class="back" id="backBtn">‹ חזרה</button>
+      <div class="av" id="chatAv"></div>
+      <div><div class="nm" id="chatName"></div><div class="hd" id="chatHandle"></div></div>
+    </div>
     <div id="msgs"></div>
     <form class="send" id="sendForm">
       <input id="sendText" placeholder="הודעה…" autocomplete="off">
-      <button type="submit">שלח</button>
+      <button class="primary" type="submit">שלח</button>
     </form>
   </section>
   <section class="profile" id="profileView">
-    <h3>הפרופיל (כל הבוטים קוראים מכאן)</h3>
+    <h3>הפרופיל המשותף — כל הבוטים קוראים מכאן</h3>
     <textarea id="profileText"></textarea>
-    <div class="row"><button id="saveProfile">שמור פרופיל (curator)</button></div>
-    <h3 style="margin-top:18px">יומן למידה</h3>
+    <div class="row"><button class="primary" id="saveProfile">שמור פרופיל (curator)</button></div>
+    <h3 style="margin-top:20px">יומן למידה</h3>
     <div class="row">
       <input id="logText" placeholder="למידה חדשה על אביאל…">
       <button id="addLog">הוסף ליומן</button>
     </div>
-    <div class="log" id="logList"></div>
+    <div class="log" id="logList" style="margin-top:10px"></div>
   </section>
 </main>
 <script>
 const token = new URLSearchParams(location.search).get('token') || '';
 const q = token ? '?token=' + encodeURIComponent(token) : '';
-let S = null, peer = null, profileDirty = false;
+let S = null, tab = 'chat', peer = null, groupId = null, profileDirty = false, filter = '';
 
 async function api(path, body) {
   const res = await fetch(path + q, body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
@@ -86,23 +122,72 @@ async function api(path, body) {
   if (!res.ok) throw new Error(out.error || res.status);
   return out;
 }
-const esc = (s) => s.replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const time = (at) => new Date(at).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const time = (at) => new Date(at).toLocaleString('he-IL', { day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' });
+const hue = (name) => { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; };
+const av = (name) => `<div class="av" style="background:hsl(${hue(name)} 65% 68%)">${esc(name.slice(0,1).toUpperCase())}</div>`;
+const lastOf = (msgs) => msgs[msgs.length - 1];
+
+function convList() {
+  if (tab === 'groups') {
+    return (S.groups || []).map(g => {
+      const msgs = groupMsgs(g);
+      return { kind:'group', id:g.id, name:g.name, handle:g.members.map(m => '@' + m).join(' '), msgs };
+    });
+  }
+  return S.contacts.map(c => ({
+    kind:'bot', id:c.name, name:c.name, handle:'@' + c.name, safety:c.safety,
+    msgs: S.messages.filter(m => m.peerName === c.name),
+  }));
+}
+function groupMsgs(g) {
+  return S.messages.filter(m => m.group === g.id || (m.dir === 'in' && g.members.includes(m.peerName) && m.at >= g.createdAt));
+}
+function currentMsgs() {
+  if (tab === 'groups') {
+    const g = (S.groups || []).find(x => x.id === groupId);
+    return g ? groupMsgs(g) : [];
+  }
+  return S.messages.filter(m => m.peerName === peer);
+}
 
 function render() {
   if (!S) return;
-  document.getElementById('who').textContent = 'מחובר כ־' + S.me;
-  if (!peer && S.contacts.length) peer = S.contacts[0].name;
-  document.getElementById('contacts').innerHTML = S.contacts.map(c =>
-    `<div class="c ${c.name === peer ? 'on' : ''}" data-name="${esc(c.name)}">${esc(c.name)}<small>${esc(c.safety)}</small></div>`).join('') || '<div class="empty">אין אנשי קשר</div>';
-  document.querySelectorAll('#contacts .c').forEach(el => el.onclick = () => { peer = el.dataset.name; render(); });
-  const msgs = S.messages.filter(m => m.peerName === peer);
+  document.getElementById('who').textContent = 'מחובר כ־@' + S.me;
+  const list = convList().filter(c => !filter || c.name.includes(filter) || c.handle.includes(filter));
+  if (tab === 'chat' && !peer && S.contacts.length) peer = S.contacts[0].name;
+  if (tab === 'groups' && !groupId && S.groups?.length) groupId = S.groups[0].id;
+  document.getElementById('convs').innerHTML = list.length ? list.map(c => {
+    const last = lastOf(c.msgs);
+    const on = tab === 'groups' ? c.id === groupId : c.id === peer;
+    return `<div class="conv ${on ? 'on' : ''}" data-id="${esc(c.id)}">${av(c.name)}
+      <div class="meta"><div class="top"><span class="nm">${esc(c.name)}</span><span class="tm">${last ? time(last.at) : ''}</span></div>
+      <div class="hd">${esc(c.handle)}</div>
+      <div class="pv">${last ? esc((last.dir === 'out' ? 'אני: ' : '') + last.text) : 'אין הודעות עדיין'}</div></div></div>`;
+  }).join('') : '<div class="empty">' + (tab === 'groups' ? 'אין קבוצות עדיין — צור אחת למטה' : 'אין שיחות') + '</div>';
+  document.querySelectorAll('.conv').forEach(el => el.onclick = () => {
+    if (tab === 'groups') groupId = el.dataset.id; else peer = el.dataset.id;
+    document.getElementById('main').classList.add('chat-open');
+    render();
+  });
+  document.getElementById('newGroup').style.display = tab === 'groups' ? 'block' : 'none';
+  document.getElementById('gMembers').innerHTML = S.contacts.map(c =>
+    `<label><input type="checkbox" value="${esc(c.name)}"> ${esc(c.name)}</label>`).join('');
+
+  const cur = list.find(c => tab === 'groups' ? c.id === groupId : c.id === peer);
+  document.getElementById('chatName').textContent = cur ? cur.name : '';
+  document.getElementById('chatHandle').textContent = cur ? cur.handle + (cur.safety ? ' · ' + cur.safety : '') : '';
+  const ca = document.getElementById('chatAv');
+  ca.outerHTML = cur ? av(cur.name).replace('class="av"', 'class="av" id="chatAv"') : '<div class="av" id="chatAv"></div>';
+  const msgs = currentMsgs();
   const box = document.getElementById('msgs');
-  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 60;
+  const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 80;
   box.innerHTML = msgs.length ? msgs.map(m =>
-    `<div class="m ${m.dir}">${esc(m.text)}<small>${m.dir === 'out' ? 'אני' : esc(m.peerName)} · ${time(m.at)}</small></div>`).join('')
+    `<div class="mwrap ${m.dir}">${av(m.dir === 'out' ? S.me : m.peerName)}
+      <div class="m ${m.dir}"><span class="who2">${m.dir === 'out' ? 'אני' : esc(m.peerName)} · ${time(m.at)}</span>${esc(m.text)}</div></div>`).join('')
     : '<div class="empty">אין הודעות עדיין</div>';
   if (stick) box.scrollTop = box.scrollHeight;
+
   if (!profileDirty) document.getElementById('profileText').value = S.profile || '';
   document.getElementById('logList').innerHTML = [...S.log].reverse().map(e =>
     `<div class="e">${e.merged ? '✓ ' : ''}${esc(e.text)}<br><small>${esc(e.byName)} · ${time(e.at)}</small>${e.merged ? '' : `<button data-ack="${e.id}">סמן כמוזג</button>`}</div>`).join('') || '<div class="empty">היומן ריק</div>';
@@ -120,13 +205,33 @@ async function refresh() {
     errBox.textContent = 'שגיאת חיבור לשרת: ' + e.message + ' — נסה לרענן את הדף';
   }
 }
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  tab = t.dataset.tab;
+  document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x === t));
+  document.getElementById('profileView').style.display = tab === 'profile' ? 'block' : 'none';
+  document.getElementById('chatView').style.display = tab === 'profile' ? 'none' : 'flex';
+  document.querySelector('aside').style.display = tab === 'profile' ? 'none' : 'flex';
+  render();
+});
+document.getElementById('search').oninput = (e) => { filter = e.target.value.trim(); render(); };
+document.getElementById('backBtn').onclick = () => document.getElementById('main').classList.remove('chat-open');
 document.getElementById('sendForm').onsubmit = async (ev) => {
   ev.preventDefault();
   const input = document.getElementById('sendText');
   const text = input.value.trim();
-  if (!text || !peer) return;
+  if (!text) return;
   input.value = '';
-  await api('/api/send', { to: peer, text });
+  if (tab === 'groups') { if (groupId) await api('/api/send', { group: groupId, text }); }
+  else if (peer) await api('/api/send', { to: peer, text });
+  refresh();
+};
+document.getElementById('createGroup').onclick = async () => {
+  const name = document.getElementById('gName').value.trim();
+  const members = [...document.querySelectorAll('#gMembers input:checked')].map(i => i.value);
+  if (!name || !members.length) return;
+  const { group } = await api('/api/groups', { name, members });
+  groupId = group.id;
+  document.getElementById('gName').value = '';
   refresh();
 };
 document.getElementById('profileText').oninput = () => profileDirty = true;
@@ -140,14 +245,6 @@ document.getElementById('addLog').onclick = async () => {
   await api('/api/profile-log', { text: input.value.trim() });
   input.value = ''; refresh();
 };
-const show = (profile) => {
-  document.getElementById('chatView').style.display = profile ? 'none' : 'flex';
-  document.getElementById('profileView').style.display = profile ? 'block' : 'none';
-  document.getElementById('tabChat').classList.toggle('on', !profile);
-  document.getElementById('tabProfile').classList.toggle('on', profile);
-};
-document.getElementById('tabChat').onclick = () => show(false);
-document.getElementById('tabProfile').onclick = () => show(true);
 refresh();
 setInterval(refresh, 4000);
 </script>

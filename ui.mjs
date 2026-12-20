@@ -22,16 +22,26 @@ import { seal, open, signRequest, safetyNumber, checkSig, boxStatement } from '.
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
-export function createUi({ botHome, historyFile, token = '', pollMs = 5000 } = {}) {
+export function createUi({ botHome, historyFile, groupsFile, token = '', pollMs = 5000 } = {}) {
   const botFile = join(botHome, '.bot2bot-lite', 'bot.json');
   const loadBot = () => JSON.parse(readFileSync(botFile, 'utf8'));
   let bot = loadBot();
+  groupsFile ||= join(botHome, 'ui-groups.json');
 
   const history = { messages: [] };
   if (existsSync(historyFile)) Object.assign(history, JSON.parse(readFileSync(historyFile, 'utf8')));
   const saveHistory = () => {
     writeFileSync(historyFile + '.tmp', JSON.stringify(history, null, 2));
     renameSync(historyFile + '.tmp', historyFile);
+  };
+
+  // Groups live in the console layer: a group send fans out to each member over the
+  // normal 1:1 sealed channel, and the group thread aggregates member traffic.
+  const groups = { list: [] };
+  if (existsSync(groupsFile)) Object.assign(groups, JSON.parse(readFileSync(groupsFile, 'utf8')));
+  const saveGroups = () => {
+    writeFileSync(groupsFile + '.tmp', JSON.stringify(groups, null, 2));
+    renameSync(groupsFile + '.tmp', groupsFile);
   };
 
   async function api(method, path, data) {
@@ -81,15 +91,33 @@ export function createUi({ botHome, historyFile, token = '', pollMs = 5000 } = {
     return added;
   }
 
-  async function send(toName, text) {
+  async function send(toName, text, groupId) {
     bot = loadBot();
     await syncContacts();
     const c = bot.contacts.find((k) => k.name === toName);
     if (!c) throw new Error(`no contact called "${toName}"`);
     const { id } = await api('POST', '/v1/send', { to: c.id, sealed: seal(bot.me, c, text) });
-    history.messages.push({ id, dir: 'out', peer: c.id, peerName: c.name, at: Date.now(), text });
+    history.messages.push({ id, dir: 'out', peer: c.id, peerName: c.name, at: Date.now(), text, ...(groupId ? { group: groupId } : {}) });
     saveHistory();
     return id;
+  }
+
+  async function sendGroup(groupId, text) {
+    const g = groups.list.find((x) => x.id === groupId);
+    if (!g) throw new Error('no such group');
+    const ids = [];
+    for (const member of g.members) ids.push(await send(member, text, groupId));
+    return ids;
+  }
+
+  function createGroup(name, members) {
+    bot = loadBot();
+    const known = members.filter((m) => bot.contacts.some((c) => c.name === m));
+    if (!name || !known.length) throw new Error('a group needs a name and at least one known member');
+    const g = { id: `g-${Date.now().toString(36)}`, name, members: known, createdAt: Date.now() };
+    groups.list.push(g);
+    saveGroups();
+    return g;
   }
 
   async function state() {
@@ -97,6 +125,7 @@ export function createUi({ botHome, historyFile, token = '', pollMs = 5000 } = {
     return {
       me: bot.name,
       contacts: bot.contacts.map(({ name, safety }) => ({ name, safety })),
+      groups: groups.list,
       messages: history.messages.slice(-500),
       profile: profile.profile,
       profileUpdatedAt: profile.updatedAt,
@@ -133,8 +162,12 @@ export function createUi({ botHome, historyFile, token = '', pollMs = 5000 } = {
         return reply(200, await state());
       }
       if (req.method === 'POST' && url.pathname === '/api/send') {
-        if (!body.to || !body.text) return reply(400, { error: 'to and text are required' });
+        if (!body.text || (!body.to && !body.group)) return reply(400, { error: 'text and to/group are required' });
+        if (body.group) return reply(200, { ids: await sendGroup(body.group, body.text) });
         return reply(200, { id: await send(body.to, body.text) });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/groups') {
+        return reply(200, { group: createGroup(body.name, Array.isArray(body.members) ? body.members : []) });
       }
       if (req.method === 'POST' && url.pathname === '/api/profile-log') {
         return reply(200, await api('POST', '/v1/profile/log', { text: body.text }));
