@@ -406,7 +406,14 @@ document.getElementById('addLog').onclick = async () => {
   input.value = ''; refresh();
 };
 refresh();
-setInterval(refresh, 4000);
+// Live updates: the server pushes a nudge over SSE when something changes.
+// A slow safety poll and a refresh on return-to-tab cover dropped streams.
+const events = new EventSource('/api/events?token=' + encodeURIComponent(token));
+events.addEventListener('message', refresh);
+events.addEventListener('change', refresh);
+setInterval(refresh, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('focusout', () => setTimeout(refresh, 50));
 </script>
 </body>
 </html>

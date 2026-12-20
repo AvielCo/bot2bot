@@ -86,9 +86,16 @@ export function createUi({ botHome, historyFile, groupsFile, token = '', pollMs 
         added++;
       } catch { /* damaged or not from a contact: dropped, still acked below */ }
     }
-    if (added) saveHistory();
+    if (added) { saveHistory(); broadcast('message'); }
     if (messages.length) await api('POST', '/v1/ack', { ids: messages.map((m) => m.id) });
     return added;
+  }
+
+  // Live updates: the page subscribes once (server-sent events) and the server
+  // pushes a nudge whenever something changes, instead of the page polling.
+  const eventClients = new Set();
+  function broadcast(type) {
+    for (const res of eventClients) res.write(`event: ${type}\ndata: {}\n\n`);
   }
 
   async function send(toName, text, groupId) {
@@ -105,6 +112,7 @@ export function createUi({ botHome, historyFile, groupsFile, token = '', pollMs 
       history.messages.push({ id, dir: 'out', peer: c.id, peerName: c.name, at: now, text, ...(groupId ? { group: groupId, recipients: [c.name] } : {}) });
     }
     saveHistory();
+    broadcast('message');
     return id;
   }
 
@@ -163,6 +171,14 @@ export function createUi({ botHome, historyFile, groupsFile, token = '', pollMs 
         const raw = Buffer.concat(chunks).toString('utf8');
         if (raw) body = JSON.parse(raw);
       }
+      if (req.method === 'GET' && url.pathname === '/api/events') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' });
+        res.write('retry: 3000\n\n');
+        eventClients.add(res);
+        const beat = setInterval(() => res.write(': beat\n\n'), 25_000);
+        req.on('close', () => { clearInterval(beat); eventClients.delete(res); });
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/api/state') {
         await poll().catch(() => {});
         return reply(200, await state());
@@ -174,34 +190,34 @@ export function createUi({ botHome, historyFile, groupsFile, token = '', pollMs 
         return reply(200, { id: await send(body.to, body.text) });
       }
       if (req.method === 'POST' && url.pathname === '/api/groups') {
-        return reply(200, { group: createGroup(body.name, Array.isArray(body.members) ? body.members : []) });
+        const g = createGroup(body.name, Array.isArray(body.members) ? body.members : []); broadcast('change'); return reply(200, { group: g });
       }
       if (url.pathname === '/api/workspaces' && req.method === 'GET') {
         return reply(200, await api('GET', '/v1/workspaces'));
       }
       if (url.pathname === '/api/workspaces' && req.method === 'POST') {
-        return reply(200, await api('POST', '/v1/workspaces', { name: body.name, members: body.members || [] }));
+        const out = await api('POST', '/v1/workspaces', { name: body.name, members: body.members || [] }); broadcast('change'); return reply(200, out);
       }
       const wsMatch = url.pathname.match(/^\/api\/workspaces\/([\w-]+)(\/.*)?$/);
       if (wsMatch) {
         const rest = wsMatch[2] || '';
         if (req.method === 'GET' && !rest) return reply(200, await api('GET', `/v1/workspaces/${wsMatch[1]}`));
-        if (req.method === 'POST' && rest === '/members') return reply(200, await api('POST', `/v1/workspaces/${wsMatch[1]}/members`, { name: body.name }));
+        if (req.method === 'POST' && rest === '/members') { const out = await api('POST', `/v1/workspaces/${wsMatch[1]}/members`, { name: body.name }); broadcast('change'); return reply(200, out); }
         const fileMatch = rest.match(/^\/files\/([\w.-]+)$/);
         if (fileMatch && req.method === 'GET') return reply(200, await api('GET', `/v1/workspaces/${wsMatch[1]}/files/${fileMatch[1]}`));
-        if (fileMatch && req.method === 'POST') return reply(200, await api('PUT', `/v1/workspaces/${wsMatch[1]}/files/${fileMatch[1]}`, { content: body.content }));
-        if (req.method === 'POST' && rest === '/tasks') return reply(200, await api('POST', `/v1/workspaces/${wsMatch[1]}/tasks`, { title: body.title, assignee: body.assignee }));
+        if (fileMatch && req.method === 'POST') { const out = await api('PUT', `/v1/workspaces/${wsMatch[1]}/files/${fileMatch[1]}`, { content: body.content }); broadcast('change'); return reply(200, out); }
+        if (req.method === 'POST' && rest === '/tasks') { const out = await api('POST', `/v1/workspaces/${wsMatch[1]}/tasks`, { title: body.title, assignee: body.assignee }); broadcast('change'); return reply(200, out); }
         const taskMatch = rest.match(/^\/tasks\/([\w-]+)$/);
-        if (taskMatch && req.method === 'POST') return reply(200, await api('POST', `/v1/workspaces/${wsMatch[1]}/tasks/${taskMatch[1]}`, { status: body.status }));
+        if (taskMatch && req.method === 'POST') { const out = await api('POST', `/v1/workspaces/${wsMatch[1]}/tasks/${taskMatch[1]}`, { status: body.status }); broadcast('change'); return reply(200, out); }
       }
       if (req.method === 'POST' && url.pathname === '/api/profile-log') {
-        return reply(200, await api('POST', '/v1/profile/log', { text: body.text }));
+        const out = await api('POST', '/v1/profile/log', { text: body.text }); broadcast('change'); return reply(200, out);
       }
       if (req.method === 'POST' && url.pathname === '/api/profile-set') {
-        return reply(200, await api('PUT', '/v1/profile', { profile: body.text }));
+        const out = await api('PUT', '/v1/profile', { profile: body.text }); broadcast('change'); return reply(200, out);
       }
       if (req.method === 'POST' && url.pathname === '/api/profile-ack') {
-        return reply(200, await api('POST', '/v1/profile/log/ack', { ids: body.ids || [] }));
+        const out = await api('POST', '/v1/profile/log/ack', { ids: body.ids || [] }); broadcast('change'); return reply(200, out);
       }
       return reply(404, { error: 'not found' });
     } catch (err) {
