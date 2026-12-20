@@ -56,6 +56,18 @@ test('web console sends, receives, and keeps one shared history', async () => {
   assert.equal(again.messages.length, 2);
 });
 
+test('group send fans out to every member', async () => {
+  const { group } = await uiApi('/api/groups', { name: 'team', members: ['anna'] });
+  assert.equal(group.name, 'team');
+  await uiApi('/api/send', { group: group.id, text: 'Hello team' });
+  assert.match(await lite(anna, 'inbox'), /Hello team/);
+  const state = await uiApi('/api/state');
+  assert.equal(state.groups.length, 1);
+  const out = state.messages.filter((m) => m.group === group.id);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].text, 'Hello team');
+});
+
 test('web console exposes the shared profile and log', async () => {
   await uiApi('/api/profile-log', { text: 'Tom likes tea' });
   const state = await uiApi('/api/state');
